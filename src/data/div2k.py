@@ -8,7 +8,7 @@ from PIL import Image
 from torch import Tensor
 from torch.utils.data import DataLoader, Dataset
 
-from superres.data.degradation import average_downsample
+from src.data.degradation import average_downsample
 
 IMAGE_SIZE = 512
 SAMPLINGS = (2, 4, 8)

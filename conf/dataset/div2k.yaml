@@ -1,7 +1,7 @@
 name: DIV2K
 channels: 3
 datamodule:
-  _target_: superres.data.div2k.DIV2KDataModule
+  _target_: src.data.div2k.DIV2KDataModule
   path: ${data_dir}
   sampling: ${sampling}
   patch_size: 64

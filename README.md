@@ -1,117 +1,100 @@
 # Deep Learning for Super Resolution - Template (Lightning + Hydra)
 
-> **Branca `opcion-b-inyeccion`**: injecció de dependències. Hydra construeix les peces
-> (xarxa, loss, optimitzador) i les passa ja fetes a `SuperResolutionTask`. Només
-> `train.py` i `test.py` llegeixen la configuració. Vegeu `docs/opciones-arquitectura.md`.
+Aquest repositori és un exemple de codi per entrenar i testejar un model de deep learning per a super resolució, fet amb [PyTorch Lightning](https://lightning.ai/docs/pytorch/stable/) i [Hydra](https://hydra.cc/).
 
-Exemple de codi per entrenar i testejar un model de deep learning per a super resolució
-amb [PyTorch Lightning](https://lightning.ai/docs/pytorch/stable/) i [Hydra](https://hydra.cc/).
+## Configuració de l'entorn virtual
 
-## Entorn
+Assegura't que tens instal·lat python3.12 i virtualenv (es pot fer amb qualsevol gestor d'entorns virtuals).
 
+### Instal·lació de Python 3.12
+
+1. **Instal·la Python 3.12**: Si no tens Python 3.12, pots instal·lar-lo seguint les instruccions del seu lloc web [Python](https://www.python.org/downloads/).
+2. Assegura't d'afegir el python al teu PATH.
+
+### Instal·lació de virtualenv
+```plaintext
+> pip install virtualenv
+```
+### Creació, activació i instal·lació dels requisits de l'entorn virtual
 ```plaintext
 > python3.12 -m venv venv
-> source venv/bin/activate
-> pip install -e ".[dev]"
+> source ${RUTA_DE_LENTORN_VIRTUAL}/venv/bin/activate
+> pip install -r requirements.txt
 ```
-
-`pip install -e .` instal·la el paquet `superres` (la carpeta `src/superres`) en mode
-editable: es pot importar des de qualsevol lloc i els canvis al codi s'apliquen a l'acte.
 
 ## Dataset
 
-Descarregau [DIV2K](https://data.vision.ee.ethz.ch/cvl/DIV2K/) i organitzau imatges d'alta
-resolució tallades a 512x512 així (les de baixa resolució les genera el codi):
+Us podeu descarregar les dades del dataset en la següent plana web [DIV2K](https://data.vision.ee.ethz.ch/cvl/DIV2K/).
+
+En aquest exemple s'han agafat imatges d'alta resolució tallades de 512x512 i generam les imatges de baixa resolució nosaltres mateixos.
+Si voleu entrenar en condicions diferents haureu d'editar l'script ./src/data/div2k.py.
 
 ```plaintext
 dataset/
 ├── train/
+│   ├── img1.png
+│   ├── img2.png
+│   └── ...
 ├── validation/
+│   ├── img1.png
+│   ├── img2.png
+│   └── ...
 └── test/
+    ├── img1.png
+    ├── img2.png
+    └── ...
 ```
 
-## Estructura
+## Fitxer .env
+
+Les rutes que depenen de cada ordinador no s'escriuen a la comanda: es llegeixen d'un fitxer `.env` a l'arrel del repositori. Copiau la plantilla i posau-hi les vostres rutes:
 
 ```plaintext
-conf/                      configuració de Hydra: una carpeta per cada peça intercanviable
-├── config.yaml            tria una opció de cada carpeta + sampling, seed, nickname
-├── model/  dataset/  optimizer/  loss/  trainer/
-└── experiment/            combinacions amb nom
-src/superres/
-├── train.py  test.py      els únics fitxers que llegeixen la configuració
-├── task.py                SuperResolutionTask: què és un pas d'entrenament i de validació
-├── data/                  dataset, datamodule i degradació
-├── models/                SRNet i les seves capes (nn.Module purs)
-└── callbacks/images.py    comparació d'imatges a tensorboard i guardat en test
-tests/
+> cp .env.example .env
 ```
 
-La regla del repositori: **cap classe rep `cfg`**. Cada una demana al constructor
-exactament el que necessita, i per això es pot usar a mà:
-
-```python
-from torch import nn, optim
-from superres.models.srnet import SRNet
-from superres.task import SuperResolutionTask
-
-task = SuperResolutionTask(net=SRNet(sampling=2), loss=nn.MSELoss(), optimizer=optim.Adam)
+```plaintext
+DATA_DIR=${RUTA_DEL_DATASET}
+LOG_DIR=logs
 ```
+
+`DATA_DIR` és la carpeta del dataset i `LOG_DIR` la carpeta on es guarden els pesos i els logs de tensorboard. Les dues són obligatòries. El `.env` no es puja a git.
 
 ## Entrenament
 
+Per entrenar heu d'executar la següent comanda en una terminal on tingueu l'entorn virtual activat. Suposant que esteu dintre de la carpeta del repositori.
 ```plaintext
-> python -m superres.train data_dir=${RUTA_DEL_DATASET} sampling=2 nickname=prova
-> python -m superres.train data_dir=... model.net.blocks=8 optimizer.lr=5e-4 loss=l1
-> python -m superres.train data_dir=... +experiment=srnet_x4_deep
+> python -m src.train sampling=2 nickname=${NICKNAME}
 ```
+Recordeu que a la carpeta `conf/` hi ha molts de valors que podeu editar, o bé canviar des de la mateixa comanda, per exemple `model.net.blocks=8 optimizer.lr=5e-4 loss=l1`. Si no teniu gpu no cal fer res: el dispositiu es tria automàticament.
 
-Qualsevol valor de `conf/` es pot canviar des de la terminal. Si no teniu GPU no cal fer
-res: `accelerator: auto` tria el dispositiu. Per veure la configuració final sense
-entrenar, afegiu `--cfg job`.
-
-Cada execució es guarda a `logs/DIV2K/x{sampling}/YYYY-MM-DD/SRNet/{nickname}/`:
-
+Per seguir l'entrenament:
 ```plaintext
-├── .hydra/config.yaml     la configuració exacta que s'ha fet servir
-├── checkpoints/best.ckpt  pesos amb la loss de validació més baixa
-├── checkpoints/last.ckpt
-├── events.out.tfevents.*  tensorboard: losses, PSNR, SSIM i imatges Ref ~ Bic ~ Pred
-└── train.log
+> tensorboard --logdir ${LOG_DIR}
 ```
-
-```plaintext
-> tensorboard --logdir logs
-```
-
-Si repetiu una execució el mateix dia amb el mateix `nickname`, se sobreescriu.
 
 ## Testeig
 
-Només cal la carpeta de l'execució; els hiperparàmetres es llegeixen de `.hydra/config.yaml`:
+Per executar l'script de test no cal repetir els arguments d'instanciació del model: es llegeixen de la configuració que es va guardar durant l'entrenament.
+
+L'script de test només ens demana la carpeta de l'execució que volem avaluar.
+
+Per defecte es guarden els darrers pesos i els que han assolit la millor loss (la més baixa) en el conjunt de validació.
+
+Utilitzem els pesos del best per obtenir les mètriques que millor funcionen en validació.
+Cada execució es guarda a la següent ruta:
 
 ```plaintext
-> python -m superres.test logs/DIV2K/x2/YYYY-MM-DD/SRNet/prova
+RUN_DIR="${LOG_DIR}/DIV2K/x2/YYYY-MM-DD/SRNet/${NICKNAME}"
 ```
-
-Escriu el PSNR i el SSIM mitjans i guarda les imatges (`_out`, `_low`, `_bic`) a
-`test_images/` dins la mateixa carpeta.
-
-## Tests i estil
-
+o bé,
 ```plaintext
-> pytest          # comprova les mides, el dataset i un entrenament complet en miniatura
-> ruff check .    # errors d'estil
-> ruff format .   # format automàtic
+RUN_DIR="${LOG_DIR}/DIV2K/x2/YYYY-MM-DD/SRNet/default"
 ```
+si no heu introduït cap nickname durant l'entrenament. Els pesos són dins `${RUN_DIR}/checkpoints/`.
 
-## Com afegir coses
-
-| Vull afegir...          | Fitxers nous                                   | Fitxers que modific |
-|-------------------------|------------------------------------------------|---------------------|
-| Un model                | `models/nou.py` + `conf/model/nou.yaml`        | cap                 |
-| Una loss                | `conf/loss/nova.yaml` (i la classe, si no és de torch) | cap         |
-| Un optimitzador         | `conf/optimizer/nou.yaml`                      | cap                 |
-| Una degradació          | una funció a `data/degradation.py`             | cap                 |
-| Un dataset              | `data/nou.py` + `conf/dataset/nou.yaml`        | cap                 |
-| Una mètrica             | —                                              | `task.py` (una línia) |
-| Una altra tasca (denoising...) | una altra classe com `SuperResolutionTask` | `build_task` a `train.py` |
+Exemple d'execució del testing:
+```plaintext
+> python -m src.test ${RUN_DIR}
+```
+Les imatges resultants es guarden a `${RUN_DIR}/test_images/`. Per avaluar els darrers pesos en lloc dels millors, afegiu `--checkpoint last`.

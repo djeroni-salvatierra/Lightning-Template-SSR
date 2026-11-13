@@ -1,6 +1,6 @@
 from torch import Tensor, nn
 
-from superres.models.layers.residual import ResBlock
+from src.models.layers.residual import ResBlock
 
 
 class SRNet(nn.Module):

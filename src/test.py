@@ -1,29 +1,35 @@
-"""Avalua un entrenament ja fet:  python -m superres.test logs/DIV2K/x2/2026-01-01/SRNet/prova
+"""Avalua un entrenament ja fet:  python -m src.test logs/DIV2K/x2/2026-01-01/SRNet/prova
 
 No cal repetir cap hiperparàmetre: es llegeix la configuració que Hydra va guardar dins la
-carpeta de l'execució. Si cal, es poden canviar valors al final de la comanda, per exemple
-``data_dir=/una/altra/ruta``.
+carpeta de l'execució. La ruta de les dades es torna a llegir del .env (DATA_DIR), de manera
+que una execució es pot avaluar en un altre ordinador. Si cal, es poden canviar valors al
+final de la comanda, per exemple ``data_dir=/una/altra/ruta``.
 """
 
 import argparse
 from pathlib import Path
 
+from dotenv import load_dotenv
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from superres.callbacks.images import ImageSaver
-from superres.train import build_task
+from src.base import Experiment
+from src.callbacks.images import ImageSaver
 
 
 def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[str, float]]:
     """Avalua en el conjunt de test els pesos ``checkpoint`` de ``run_dir`` i en guarda les imatges."""
     datamodule = instantiate(cfg.dataset.datamodule)
-    task = build_task(cfg)
+    experiment = Experiment(
+        net=instantiate(cfg.model.net),
+        loss=instantiate(cfg.loss),
+        optimizer=instantiate(cfg.optimizer),
+    )
     trainer = instantiate(
         cfg.trainer, logger=False, enable_checkpointing=False, callbacks=[ImageSaver(run_dir / "test_images")]
     )
     ckpt_path = run_dir / "checkpoints" / f"{checkpoint}.ckpt"
-    return trainer.test(task, datamodule=datamodule, ckpt_path=str(ckpt_path))
+    return trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
 
 
 def main() -> None:
@@ -34,6 +40,8 @@ def main() -> None:
     parser.add_argument("overrides", nargs="*", help="valors de la configuració a canviar: clau=valor")
     parser.add_argument("--checkpoint", default="best", choices=["best", "last"])
     args = parser.parse_args()
+
+    load_dotenv()  # la configuració guardada fa referència a DATA_DIR
 
     cfg = OmegaConf.load(args.run_dir / ".hydra" / "config.yaml")
     cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(args.overrides))

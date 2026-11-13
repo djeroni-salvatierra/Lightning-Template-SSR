@@ -9,7 +9,7 @@ from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMe
 Batch = tuple[Tensor, Tensor]  # (alta resolució, baixa resolució)
 
 
-class SuperResolutionTask(pl.LightningModule):
+class Experiment(pl.LightningModule):
     """Defineix què vol dir entrenar i avaluar un model de super resolució.
 
     Rep les peces ja construïdes: no sap res de fitxers de configuració, de manera que es
@@ -22,14 +22,16 @@ class SuperResolutionTask(pl.LightningModule):
     """
 
     def __init__(
-        self, net: nn.Module, loss: nn.Module, optimizer: Callable[[Iterable[nn.Parameter]], Optimizer]
+        self,
+            net: nn.Module,
+            loss: nn.Module,
+            optimizer: Callable[[Iterable[nn.Parameter]], Optimizer]
     ) -> None:
         super().__init__()
         self.net = net
         self.loss = loss
         self.optimizer_factory = optimizer
 
-        # Per afegir una mètrica basta afegir-la a aquest diccionari
         metrics = MetricCollection(
             {
                 "PSNR": PeakSignalNoiseRatio(data_range=1.0),

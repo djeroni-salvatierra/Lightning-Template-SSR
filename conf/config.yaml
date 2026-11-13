@@ -1,5 +1,5 @@
 # Configuració principal. Cada línia de `defaults` tria un fitxer d'una carpeta de conf/.
-# Tot es pot canviar des de la terminal:  python -m superres.train model=srnet sampling=4
+# Tot es pot canviar des de la terminal:  python -m src.train model=srnet sampling=4
 defaults:
   - model: srnet
   - dataset: div2k
@@ -8,7 +8,9 @@ defaults:
   - trainer: default
   - _self_
 
-data_dir: ???        # obligatori: ruta de la carpeta amb train/ validation/ test/
+# Les rutes depenen de cada ordinador i es llegeixen del fitxer .env (vegeu .env.example)
+data_dir: ${oc.env:DATA_DIR}   # carpeta amb train/ validation/ test/
+log_dir: ${oc.env:LOG_DIR}     # carpeta on es guarden les execucions i els logs de tensorboard
 sampling: 2          # factor de super resolució: 2, 4 o 8
 seed: 42
 nickname: default    # nom de l'execució
@@ -16,4 +18,4 @@ nickname: default    # nom de l'execució
 hydra:
   run:
     # Cada execució té la seva carpeta. Hydra hi guarda la configuració usada a .hydra/config.yaml
-    dir: logs/${dataset.name}/x${sampling}/${now:%Y-%m-%d}/${model.name}/${nickname}
+    dir: ${log_dir}/${dataset.name}/x${sampling}/${now:%Y-%m-%d}/${model.name}/${nickname}
