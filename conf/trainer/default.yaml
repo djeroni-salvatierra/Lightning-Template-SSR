@@ -1,0 +1,4 @@
+_target_: lightning.pytorch.Trainer
+max_epochs: 100
+accelerator: auto    # GPU si n'hi ha, CPU si no
+devices: 1

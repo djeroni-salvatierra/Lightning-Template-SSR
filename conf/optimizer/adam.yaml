@@ -1,0 +1,5 @@
+# _partial_: Hydra no crea encara l'optimitzador perquè li falten els paràmetres de la xarxa.
+# Torna una funció a la qual la tasca cridarà amb `self.parameters()`.
+_target_: torch.optim.Adam
+_partial_: true
+lr: 1.0e-3

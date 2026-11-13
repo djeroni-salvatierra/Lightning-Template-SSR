@@ -1,0 +1,8 @@
+name: SRNet
+net:
+  _target_: superres.models.srnet.SRNet
+  sampling: ${sampling}
+  channels: ${dataset.channels}
+  features: 128
+  kernel_size: 3
+  blocks: 3

@@ -1,0 +1,12 @@
+# @package _global_
+# Un experiment és una combinació de valors amb nom:
+#   python -m superres.train +experiment=srnet_x4_deep data_dir=...
+sampling: 4
+nickname: deep
+
+model:
+  net:
+    blocks: 8
+
+optimizer:
+  lr: 5.0e-4
