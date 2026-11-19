@@ -16,9 +16,9 @@ seed: 42
 nickname: default    # nom de l'execució
 
 # Inferència per rajoles (només validació i test): evita quedar sense VRAM (6 GiB) en imatges 2K.
-# tile_overlap=32 px HR cobreix el camp receptiu de SRNet perquè no hi hagi costures visibles.
+# tile_overlap: null el calcula automàticament segons kernel_size, blocks, dilation i sampling.
 tile_size: 512
-tile_overlap: 32
+tile_overlap: null
 
 hydra:
   run:

@@ -14,4 +14,8 @@ def average_downsample(high: Tensor, sampling: int) -> Tensor:
         high: imatges d'alta resolució, de mida (B, C, H, W).
         sampling: factor de reducció; H i W n'han de ser múltiples.
     """
+    # Si H o W no són múltiples de `sampling`, avg_pool2d no falla sinó que descarta
+    # silenciosament les vores sobrants (divisió entera). Després SRNet retornaria una
+    # imatge més petita que `high` i petaria en calcular la loss o les mètriques; per això
+    # DIV2K garanteix la divisibilitat amb `patch_size` (train) i `mod_crop` (val/test).
     return nn.functional.avg_pool2d(high, kernel_size=sampling)

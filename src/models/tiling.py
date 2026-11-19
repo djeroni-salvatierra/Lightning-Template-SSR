@@ -9,14 +9,63 @@ Per què cal aquest mòdul?
 
 Com evita les costures (seams) entre rajoles?
     Cada rajola d'entrada s'amplia amb un marge de context (``tile_overlap`` en píxels HR) que
-    cobreix el camp receptiu efectiu de la xarxa (~24 px HR amb ``blocks=3, sampling=8`` i ~26 px
-    amb ``blocks=8, sampling=4``). Un cop processada la rajola, es descarta aquest marge solapat i
-    només es copia la regió interior vàlida, aconseguint una sortida equivalent a processar tota
-    la imatge d'un sol cop però consumint una fracció mínima de VRAM.
+    cobreix el radi del camp receptiu de la xarxa. Per a ``SRNet`` amb ``kernel_size=k`` (3 per
+    defecte), cada convolució afegeix ``(k - 1) // 2`` píxels HR de radi per banda:
+        - ``upsample`` (``ConvTranspose2d``, nucli ``2*s + 1``): ``s`` px HR
+        - ``add_features`` (1 conv): ``(k - 1) // 2`` px HR
+        - ``residual`` (``blocks`` x ``ResBlock``, 2 convs cadascun): ``2 * blocks * ((k - 1) // 2)``
+        - ``obtain_channels`` (1 conv): ``(k - 1) // 2`` px HR
+    Total: ``R_HR = sampling + (2 * blocks + 2) * ((k - 1) // 2)``.
+    Quan ``tile_overlap=None``, ``recommended_tile_overlap`` inspecciona automàticament les capes
+    de la xarxa (tenint en compte ``kernel_size``, ``dilation``, ``blocks`` i ``sampling``) i
+    triarà un marge segur arrodonit a múltiple de ``scale``. Un cop processada la rajola, aquest
+    marge es descarta i només es copia la regió interior vàlida.
 """
+
+import math
 
 import torch
 from torch import Tensor, nn
+
+
+def _pair(value: int | tuple[int, int]) -> tuple[int, int]:
+    return (value, value) if isinstance(value, int) else value
+
+
+def estimate_receptive_radius(net: nn.Module, scale: int) -> int:
+    """Estima el radi màxim del camp receptiu (en píxels HR) inspeccionant les capes de ``net``.
+
+    Té en compte ``kernel_size`` i ``dilation`` de totes les capes ``Conv2d`` i
+    ``ConvTranspose2d``. Si la xarxa conté ``PixelShuffle`` (arquitectura *post-upsampling*),
+    escala el radi de les convolucions per ``scale`` perquè operen en baixa resolució.
+    """
+    conv_radius = 0
+    deconv_radius = 0
+    has_pixel_shuffle = any(isinstance(m, nn.PixelShuffle) for m in net.modules())
+
+    for module in net.modules():
+        if isinstance(module, nn.Conv2d):
+            kh, kw = _pair(module.kernel_size)
+            dh, dw = _pair(module.dilation)
+            conv_radius += max(((kh - 1) * dh) // 2, ((kw - 1) * dw) // 2)
+        elif isinstance(module, nn.ConvTranspose2d):
+            kh, kw = _pair(module.kernel_size)
+            dh, dw = _pair(module.dilation)
+            deconv_radius += max(((kh - 1) * dh) // 2, ((kw - 1) * dw) // 2)
+
+    if has_pixel_shuffle:
+        conv_radius *= scale
+
+    return conv_radius + deconv_radius
+
+
+def recommended_tile_overlap(net: nn.Module, scale: int, min_overlap: int = 32) -> int:
+    """Calcula un ``tile_overlap`` segur (en px HR, múltiple de ``scale``) per a ``net``."""
+    # min_overlap actua com a coixí de seguretat (per si una xarxa té capes no convolucionals
+    # com nn.Upsample que estimate_receptive_radius no compta) amb un cost computacional mínim.
+    radius = max(estimate_receptive_radius(net, scale), min_overlap)
+    # Arrodonim cap amunt al següent múltiple de `scale` perquè pad_lr sigui enter.
+    return math.ceil(radius / scale) * scale
 
 
 def tiled_forward(
@@ -24,7 +73,7 @@ def tiled_forward(
     low: Tensor,
     scale: int,
     tile_size: int | None = 512,
-    tile_overlap: int = 32,
+    tile_overlap: int | None = None,
 ) -> Tensor:
     """Executa ``net(low)`` dividint la imatge en rajoles solapades si supera ``tile_size``.
 
@@ -36,7 +85,8 @@ def tiled_forward(
         tile_size: mida màxima (en píxels d'alta resolució) de cada rajola útil. Si és ``None``
             o la imatge sencera hi cap, executa ``net(low)`` directament.
         tile_overlap: marge de context afegit a cada costat de la rajola (en píxels d'alta
-            resolució) per eliminar artefactes de vora entre rajoles. Ha de ser múltiple de ``scale``.
+            resolució). Si és ``None``, es calcula automàticament segons el camp receptiu de
+            ``net`` (``kernel_size``, ``blocks``, ``dilation`` i ``scale``).
 
     Returns:
         Tensor d'alta resolució de mida ``(B, C, H_lr * scale, W_lr * scale)``.
@@ -47,8 +97,10 @@ def tiled_forward(
         return net(low)
     if tile_size <= 0 or tile_size % scale != 0:
         raise ValueError(f"tile_size ({tile_size}) ha de ser positiu i múltiple de scale={scale}")
-    if tile_overlap < 0 or tile_overlap % scale != 0:
-        raise ValueError(f"tile_overlap ({tile_overlap}) ha de ser >= 0 i múltiple de scale={scale}")
+
+    overlap = recommended_tile_overlap(net, scale) if tile_overlap is None else tile_overlap
+    if overlap < 0 or overlap % scale != 0:
+        raise ValueError(f"tile_overlap ({overlap}) ha de ser >= 0 i múltiple de scale={scale}")
 
     b, c, h_lr, w_lr = low.shape
     h_hr, w_hr = h_lr * scale, w_lr * scale
@@ -58,7 +110,7 @@ def tiled_forward(
         return net(low)
 
     tile_lr = tile_size // scale
-    pad_lr = tile_overlap // scale
+    pad_lr = overlap // scale
 
     # Reservem la sortida en el dtype de `low` (float32) perquè mantingui precisió completa encara
     # que dins `net(...)` s'executi autocast en float16 (`precision: 16-mixed`).

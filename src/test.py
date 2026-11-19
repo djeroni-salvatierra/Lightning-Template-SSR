@@ -34,7 +34,7 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         optimizer=instantiate(cfg.optimizer),
         # cfg.get(...) manté compatibilitat amb execucions antigues que no tenien aquestes claus.
         tile_size=cfg.get("tile_size", 512),
-        tile_overlap=cfg.get("tile_overlap", 32),
+        tile_overlap=cfg.get("tile_overlap", None),
     )
     trainer = instantiate(
         cfg.trainer, logger=False, enable_checkpointing=False, callbacks=[ImageSaver(run_dir / "test_images")]

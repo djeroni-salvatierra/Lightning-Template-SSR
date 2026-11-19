@@ -23,7 +23,8 @@ class Experiment(pl.LightningModule):
         optimizer: funció que, donats els paràmetres de la xarxa, torna l'optimitzador.
         tile_size: mida màxima de rajola (en px HR) en validació/test per evitar OOM amb
             imatges 2K. Si és ``None``, processa la imatge sencera d'un sol cop.
-        tile_overlap: marge de context solapat entre rajoles (en px HR) per eliminar costures.
+        tile_overlap: marge de context solapat entre rajoles (en px HR). Si és ``None``,
+            es calcula automàticament segons el camp receptiu del model.
     """
 
     def __init__(
@@ -32,7 +33,7 @@ class Experiment(pl.LightningModule):
         loss: nn.Module,
         optimizer: Callable[[Iterable[nn.Parameter]], Optimizer],
         tile_size: int | None = 512,
-        tile_overlap: int = 32,
+        tile_overlap: int | None = None,
     ) -> None:
         """Inicialitza l'experiment amb el model, la funció de pèrdua, l'optimitzador i les mètriques."""
         super().__init__()

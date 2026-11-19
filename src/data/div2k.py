@@ -82,18 +82,23 @@ class DIV2K(Dataset):
         return len(self.image_paths) * self.patches_per_image
 
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor]:
+        # El mòdul (%) fa que `index` doni la volta quan `patches_per_image > 1`
+        # (evita IndexError i permet extreure diversos pegats aleatoris per imatge en una època).
         img_idx = index % len(self.image_paths)
+        # Llegeix la imatge del disc en format uint8 (3, H, W) amb valors [0, 255].
+        # uint8 necessita menys memòria així que l'empram així, abans d'entrar a la xarxa
+        # ja passarà a float32 amb la normalització
         high_u8 = self.read_image_uint8(self.image_paths[img_idx])
 
-        # Retallem ABANS de convertir a float32: en pegats de 128x128 només normalitzem
-        # i degradem el tros útil en lloc de tota la sub-imatge.
+        # Retallam ABANS de convertir a float32: en pegats de 128x128 només normalitzam
+        # i degradam el tros útil en lloc de tota la sub-imatge.
         if self.patch_size is not None:
             high_u8 = self.crop_patch(high_u8, self.patch_size, self.random_crop)
         else:
             high_u8 = self.mod_crop(high_u8, self.sampling)
 
-        # Apliquem el data augmentation sobre la imatge HR abans de degradar-la perquè la parella
-        # (alta, baixa) sigui exactament coherent.
+        # Aplicam el data augmentation (reordena la imatge) sobre la imatge HR abans de degradar-la 
+        # perquè la parella (alta, baixa) sigui exactament coherent.
         if self.augment:
             high_u8 = self.random_augment(high_u8)
 
@@ -160,6 +165,16 @@ class DIV2KDataModule(pl.LightningDataModule):
     de ``patch_size`` amb *data augmentation* (consum de RAM O(1), apte per escalar a milers
     d'imatges). En validació i test entrega les imatges 2K senceres amb ``batch_size=1`` perquè
     ``Experiment`` les avaluï mitjançant *tiled inference* dins la VRAM disponible.
+
+    Args:
+        path: carpeta arrel del dataset (conté ``train/``, ``validation/`` i ``test/``).
+        sampling: factor de superresolució (2, 4 o 8).
+        patch_size: mida dels pegats quadrats en entrenament; si és ``None``, usa la imatge sencera.
+        val_patch_size: mida dels pegats en validació; si és ``None``, avalua imatges 2K senceres.
+        patches_per_image: quants pegats es mostregen per fitxer d'entrenament en cada època.
+        augment: activa o desactiva el *data augmentation* geomètric (D4) en entrenament.
+        batch_size: nombre de pegats que processa la GPU en paral·lel a cada pas d'entrenament.
+        num_workers: processos de CPU en paral·lel que preparen batches mentre la GPU entrena.
     """
 
     def __init__(
@@ -173,6 +188,7 @@ class DIV2KDataModule(pl.LightningDataModule):
         batch_size: int = 8,
         num_workers: int = 8,
     ) -> None:
+        """Desa la configuració del DataModule; els datasets es creen a ``setup()``."""
         super().__init__()
         self.path = path
         self.sampling = sampling
@@ -184,7 +200,9 @@ class DIV2KDataModule(pl.LightningDataModule):
         self.num_workers = num_workers
 
     def setup(self, stage: str | None = None) -> None:
+        """Crea només els subconjunts necessaris segons la fase (``fit``, ``validate`` o ``test``)."""
         if stage in ("fit", None):
+            # Entrenament: pegats aleatoris i augmentation per maximitzar varietat en cada època.
             self.train_set = DIV2K(
                 self.path,
                 "train",
@@ -195,6 +213,7 @@ class DIV2KDataModule(pl.LightningDataModule):
                 augment=self.augment,
             )
         if stage in ("fit", "validate", None):
+            # Validació: determinista (sense augmentation ni random_crop) perquè la mètrica sigui comparable.
             self.validation_set = DIV2K(
                 self.path,
                 "validation",
@@ -205,7 +224,7 @@ class DIV2KDataModule(pl.LightningDataModule):
                 augment=False,
             )
         if stage in ("test", None):
-            # En test sempre avaluam les imatges 2K senceres.
+            # Test: sempre imatges 2K senceres (`patch_size=None`) sense cap alteració aleatòria.
             self.test_set = DIV2K(
                 self.path,
                 "test",
@@ -217,17 +236,23 @@ class DIV2KDataModule(pl.LightningDataModule):
             )
 
     def train_dataloader(self) -> DataLoader:
+        """Crea el DataLoader d'entrenament amb barreja aleatòria (``shuffle=True``)."""
+        # Si entrenam sense retallar pegats (patch_size=None), les imatges poden tenir mides diferents
+        # i PyTorch només pot apilar-les amb batch_size=1.
         train_batch_size = self.batch_size if self.patch_size is not None else 1
         return DataLoader(
             self.train_set,
             batch_size=train_batch_size,
             shuffle=True,
             num_workers=self.num_workers,
+            # pin_memory=True accelera la còpia de CPU a GPU; persistent_workers evita reiniciar
+            # els processos workers al començament de cada nova època.
             pin_memory=torch.cuda.is_available(),
             persistent_workers=self.num_workers > 0,
         )
 
     def val_dataloader(self) -> DataLoader:
+        """Crea el DataLoader de validació sense barrejar (``shuffle=False``)."""
         # Amb val_patch_size=None les imatges 2K tenen resolucions diferents i cal batch_size=1.
         val_batch_size = self.batch_size if self.val_patch_size is not None else 1
         return DataLoader(
@@ -240,6 +265,7 @@ class DIV2KDataModule(pl.LightningDataModule):
         )
 
     def test_dataloader(self) -> DataLoader:
+        """Crea el DataLoader de test (imatge a imatge, ``batch_size=1`` i sense barrejar)."""
         return DataLoader(
             self.test_set,
             batch_size=1,

@@ -39,7 +39,7 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         loss=instantiate(cfg.loss),
         optimizer=instantiate(cfg.optimizer),
         tile_size=cfg.get("tile_size", 512),
-        tile_overlap=cfg.get("tile_overlap", 32),
+        tile_overlap=cfg.get("tile_overlap", None),
     )
 
     logger = TensorBoardLogger(save_dir=run_dir, name="", version="")

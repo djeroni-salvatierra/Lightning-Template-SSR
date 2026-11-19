@@ -1,0 +1,216 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[catalan]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={Guia Completa del Codi: Lightning-Template},
+  pdfauthor={Diego}
+}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{gray!8},
+  frame=single,
+  rulecolor=\color{gray!35},
+  breaklines=true,
+  columns=fullflexible
+}
+
+\title{\textbf{Guia Completa del Codi de \texttt{Lightning-Template}}}
+\author{Manual d'Arquitectura i Funcionament (PyTorch Lightning + Hydra)}
+\date{19 de novembre de 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\vspace{0.5cm}
+
+\section{Visi\'o General i Filosofia de Disseny}
+Aquest projecte \'es una plantilla per entrenar i avaluar models de \emph{deep learning} per a superresoluci\'o d'imatges amb \textbf{PyTorch Lightning} i \textbf{Hydra}. El codi segueix el principi d'\textbf{injecci\'o de depend\`encies}:
+\begin{itemize}
+  \item Nom\'es els punts d'entrada (\texttt{src/train.py} i \texttt{src/test.py}) coneixen Hydra i llegeixen fitxers YAML.
+  \item Les classes del nucli (\texttt{Experiment}, \texttt{SRNet}, \texttt{DIV2K}, \texttt{DIV2KDataModule}) reben els seus components ja constru\"its per par\`ametre i no depenen de cap fitxer de configuraci\'o.
+\end{itemize}
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.8cm,
+  cfg/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=gray!10},
+  entry/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=orange!10},
+  core/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=blue!6},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  \node[cfg] (yaml) {\texttt{conf/*.yaml} + \texttt{.env}};
+  \node[entry, right=0.8cm of yaml] (train) {\texttt{src/train.py} / \texttt{src/test.py}\\(\texttt{instantiate})};
+  \node[core, above right=0.3cm and 0.9cm of train] (dm) {\texttt{DIV2KDataModule}\\(\texttt{src/data/div2k.py})};
+  \node[core, right=0.9cm of train] (exp) {\texttt{Experiment}\\(\texttt{src/base.py})};
+  \node[core, below right=0.3cm and 0.9cm of train] (cb) {\texttt{ImageLogger} / \texttt{ImageSaver}\\(\texttt{src/callbacks/images.py})};
+
+  \draw[arr] (yaml) -- (train);
+  \draw[arr] (train.east) |- (dm.west);
+  \draw[arr] (train) -- (exp);
+  \draw[arr] (train.east) |- (cb.west);
+\end{tikzpicture}
+\caption{Separaci\'o entre configuraci\'o (esquerra), orquestraci\'o (centre) i m\`oduls independents (dreta).}
+\end{figure}
+
+\section{Estructura del Repositori}
+\begin{table}[h!]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Ruta} & \textbf{Responsabilitat} \\
+\midrule
+\texttt{.env} & Defineix \texttt{DATA\_DIR} i \texttt{LOG\_DIR} locals (no es puja a Git). \\
+\texttt{conf/config.yaml} & Configuraci\'o principal d'Hydra (\texttt{defaults}, \texttt{sampling}, \texttt{tile\_size}, ruta d'execuci\'o). \\
+\texttt{conf/dataset/div2k.yaml} & Par\`ametres de \texttt{DIV2KDataModule} (\texttt{patch\_size}, \texttt{batch\_size}, \texttt{augment}, etc.). \\
+\texttt{conf/model/srnet.yaml} & Hiperpar\`ametres de \texttt{SRNet} (\texttt{features=128}, \texttt{kernel\_size=3}, \texttt{blocks=3}). \\
+\texttt{conf/loss/\{mse,l1\}.yaml} & Funci\'o de p\`erdua (\texttt{torch.nn.MSELoss} o \texttt{torch.nn.L1Loss}). \\
+\texttt{conf/optimizer/adam.yaml} & F\`abrica parcial de \texttt{torch.optim.Adam} (\texttt{lr=1.0e-3}). \\
+\texttt{conf/trainer/default.yaml} & Par\`ametres de \texttt{pl.Trainer} (\texttt{max\_epochs=100}, \texttt{precision=16-mixed}). \\
+\texttt{conf/experiment/srnet\_x4\_deep.yaml} & Exemple d'experiment predefinit (\texttt{sampling=4}, \texttt{blocks=8}, \texttt{lr=5e-4}). \\
+\texttt{src/data/prepare\_dataset.py} & Pre-talla \texttt{train/} a $512\times 512$ i copia/enlla\c{c}a \texttt{validation/} i \texttt{test/} en 2K. \\
+\texttt{src/data/div2k.py} & \texttt{DIV2K} (lectura sota demanda) i \texttt{DIV2KDataModule}. \\
+\texttt{src/data/degradation.py} & Funci\'o \texttt{average\_downsample} per generar imatges de baixa resoluci\'o. \\
+\texttt{src/models/layers/residual.py} & Bloc residual \texttt{ResBlock}. \\
+\texttt{src/models/srnet.py} & Xarxa \texttt{SRNet} amb aprenentatge residual sobre bic\'ubica. \\
+\texttt{src/models/tiling.py} & Infer\`encia per rajoles solapades (\texttt{tiled\_forward}) per a imatges 2K. \\
+\texttt{src/callbacks/images.py} & \texttt{ImageLogger} (TensorBoard) i \texttt{ImageSaver} (imatges a disc en test). \\
+\texttt{src/base.py} & \texttt{Experiment} (\texttt{pl.LightningModule}): passos, p\`erdua i m\`etriques PSNR/SSIM. \\
+\texttt{src/train.py}, \texttt{src/test.py} & Scripts d'entrenament i avaluaci\'o des de terminal. \\
+\bottomrule
+\end{tabularx}
+\caption{Mapa complet de fitxers del projecte.}
+\end{table}
+
+\section{Configuraci\'o amb Hydra (\texttt{conf/})}
+Hydra llegeix \texttt{conf/config.yaml} i compon autom\`aticament la configuraci\'o final:
+\begin{itemize}
+  \item \textbf{\texttt{defaults}:} tria un fitxer de cada subcarpeta (\texttt{model=srnet}, \texttt{dataset=div2k}, \texttt{optimizer=adam}, \texttt{loss=mse}, \texttt{trainer=default}).
+  \item \textbf{\texttt{\_target\_} i \texttt{instantiate}:} cada YAML indica quina classe Python cal crear. Per exemple, \texttt{instantiate(cfg.model.net)} crea un objecte \texttt{SRNet} amb els arguments del YAML.
+  \item \textbf{\texttt{\_partial\_: true} a \texttt{adam.yaml}:} com que en el moment de llegir el YAML encara no existeixen els pesos de la xarxa, Hydra retorna una funci\'o parcial a la qual \texttt{Experiment.configure\_optimizers()} passar\`a \texttt{self.parameters()}.
+  \item \textbf{Variables d'entorn (\texttt{\$\{oc.env:...\}}):} \texttt{DATA\_DIR} i \texttt{LOG\_DIR} venen del fitxer \texttt{.env}, carregat amb \texttt{load\_dotenv()}.
+  \item \textbf{Carpeta d'execuci\'o (\texttt{hydra.run.dir}):} cada entrenament es desa a:
+  \[
+    \texttt{\$\{log\_dir\}/\$\{dataset.name\}/x\$\{sampling\}/\$\{now:\%Y-\%m-\%d\}/\$\{model.name\}/\$\{nickname\}}
+  \]
+  i Hydra hi guarda autom\`aticament \texttt{.hydra/config.yaml} amb la configuraci\'o exacta usada.
+\end{itemize}
+
+\section{Dades i Preparaci\'o (\texttt{src/data/})}
+
+\subsection{\texttt{prepare\_dataset.py}}
+Prepara un dataset 2K per treballar amb consum de RAM constant ($O(1)$) encara que s'ampli\"i a milers d'imatges:
+\begin{itemize}
+  \item \texttt{grid\_starts(length, crop\_size, step)}: genera les posicions de tall i, si la dimensi\'o no \'es m\'ultiple de \texttt{step}, hi afegeix \texttt{length - crop\_size} per cobrir el 100\% de les vores dreta i inferior.
+  \item \texttt{extract\_subimages}: talla totes les imatges de \texttt{train/} (\texttt{.png}, \texttt{.jpg}, \texttt{.jpeg}) en sub-imatges PNG de $512\times 512$ (\texttt{compress\_level=1} per descodificar r\`apid).
+  \item \texttt{copy\_or\_link\_subset}: conserva \texttt{validation/} i \texttt{test/} en les seves resolucions 2K originals, copiant-les o creant enlla\c{c}os simb\`olics (\texttt{--symlink-eval}) per no duplicar espai en disc.
+\end{itemize}
+
+\subsection{\texttt{degradation.py}}
+Defineix \texttt{average\_downsample(high, sampling)}, que genera la imatge de baixa resoluci\'o aplicant \texttt{avg\_pool2d(high, kernel\_size=sampling)} sobre blocs de $\text{sampling}\times\text{sampling}$ p\'ixels.
+
+\subsection{\texttt{div2k.py}}
+Implementa \texttt{DIV2K(Dataset)} i \texttt{DIV2KDataModule}:
+\begin{itemize}
+  \item \textbf{Lectura sota demanda:} \texttt{DIV2K.\_\_init\_\_} nom\'es desa les rutes dels fitxers (\texttt{self.image\_paths}). Dins \texttt{\_\_getitem\_\_} llegeix una imatge en \texttt{uint8} (\texttt{read\_image\_uint8}).
+  \item \textbf{Retall segons fase:} en \texttt{train} (\texttt{patch\_size=128}, \texttt{random\_crop=True}), \texttt{crop\_patch} tria un pegat aleatori de $128\times 128$ (determinista amb \texttt{pl.seed\_everything}). En \texttt{validation} i \texttt{test} (\texttt{patch\_size=None}), \texttt{mod\_crop} retalla les vores m\'inimes necess\`aries perqu\`e l'al\c{c}ada i l'amplada siguin m\'ultiples de \texttt{sampling} (imprescindible a \texttt{sampling=8} per a dimensions com $1356$ o $1404$).
+  \item \textbf{Data augmentation ($D_4$):} en \texttt{train} (\texttt{augment=True}), \texttt{random\_augment} aplica flips horitzontal/vertical i transposici\'o (en pegats quadrats) abans de normalitzar a \texttt{float32} en $[0, 1]$ i generar \texttt{low}.
+  \item \textbf{Batches:} \texttt{train\_dataloader} usa \texttt{batch\_size=8} (o $1$ si \texttt{patch\_size=None}); \texttt{val\_dataloader} i \texttt{test\_dataloader} usen \texttt{batch\_size=1} quan avaluen imatges 2K de mides variables.
+\end{itemize}
+
+\section{Model i Infer\`encia per Rajoles (\texttt{src/models/})}
+
+\subsection{\texttt{ResBlock} i \texttt{SRNet}}
+\begin{itemize}
+  \item \texttt{ResBlock} (\texttt{src/models/layers/residual.py}): aplica $\text{ReLU}(\text{Conv}_2(\text{ReLU}(\text{Conv}_1(x))) + x)$ mantenint el nombre de canals i la mida espacial.
+  \item \texttt{SRNet} (\texttt{src/models/srnet.py}):
+  \begin{enumerate}
+    \item Calcula la interpolaci\'o bic\'ubica \texttt{bic} de \texttt{low} fins a la resoluci\'o objectiu.
+    \item En paral\textperiodcentered lel, passa \texttt{low} per \texttt{ConvTranspose2d} (\texttt{upsample}), projecta a \texttt{features} canals (\texttt{add\_features}), passa pels \texttt{blocks} blocs residuals (\texttt{residual}) i torna a 3 canals (\texttt{obtain\_channels}).
+    \item Retorna \texttt{bic + residu}: la xarxa nom\'es ha d'aprendre els detalls d'alta freq\"u\`encia que falten a la bic\'ubica.
+  \end{enumerate}
+\end{itemize}
+
+\subsection{\texttt{tiled\_forward} (\texttt{src/models/tiling.py})}
+Com que \texttt{SRNet} executa tots els \texttt{ResBlock} a resoluci\'o completa HR, una imatge $2040\times 2040$ sencera superaria els 6~GiB de VRAM. \texttt{tiled\_forward(net, low, scale, tile\_size=512, tile\_overlap=32)}:
+\begin{enumerate}
+  \item Si \texttt{tile\_size} \'es \texttt{None} o tota la imatge cap dins \texttt{tile\_size}, crida \texttt{net(low)} directament.
+  \item Altrament, recorre la graella en rajoles de \texttt{tile\_size} px HR (\texttt{tile\_lr = tile\_size // scale}), ampliant cada finestra d'entrada amb \texttt{pad\_lr = tile\_overlap // scale} p\'ixels de context per banda.
+  \item Passa cada rajola ampliada per \texttt{net}, descarta el marge solapat (que podria tenir efectes de vora) i copia nom\'es la regi\'o interior v\`alida al tensor de sortida en el \texttt{dtype} de \texttt{low} (\texttt{float32}).
+\end{enumerate}
+
+\section{Experiment, M\`etriques i Callbacks}
+
+\subsection{\texttt{Experiment} (\texttt{src/base.py})}
+Subclasse de \texttt{pl.LightningModule} que defineix qu\`e fa el model a cada pas:
+\begin{itemize}
+  \item \texttt{\_\_init\_\_}: desa \texttt{net}, \texttt{loss}, \texttt{optimizer\_factory}, \texttt{tile\_size} i \texttt{tile\_overlap}, i crea dues \texttt{MetricCollection} separades (\texttt{PSNR} i \texttt{SSIM} amb \texttt{data\_range=1.0}) per a validaci\'o i test.
+  \item \texttt{training\_step}: calcula \texttt{loss = self.loss(self(low), high)} directament sobre el batch de pegats i registra \texttt{loss/train} per \`epoca.
+  \item \texttt{predict\_eval}: dedueix \texttt{scale = high.size(-1) // low.size(-1)} i crida \texttt{tiled\_forward}.
+  \item \texttt{validation\_step} i \texttt{test\_step}: criden \texttt{predict\_eval}, converteixen \texttt{pred} i \texttt{high} a \texttt{.float()} (\texttt{float32}, per evitar p\`erdua de precisi\'o o errors de tipus quan s'usa \texttt{precision=16-mixed}), retallen \texttt{pred.clamp(0, 1)} per a \texttt{PSNR}/\texttt{SSIM}, registren les m\`etriques amb \texttt{self.log\_dict} i retornen \texttt{\{"high", "low", "pred"\}} als callbacks.
+  \item \texttt{configure\_optimizers}: crida \texttt{self.optimizer\_factory(self.parameters())}.
+\end{itemize}
+
+\subsection{\texttt{ImageLogger} i \texttt{ImageSaver} (\texttt{src/callbacks/images.py})}
+\begin{itemize}
+  \item \texttt{ImageLogger}: a \texttt{on\_validation\_batch\_end} (nom\'es al primer batch de cada \`epoca real, no en \emph{sanity check}), concatena horitzontalment \texttt{high}, \texttt{bicubic\_upsample(low)} i \texttt{pred}, i ho envia a TensorBoard sota \texttt{"Image comparison: Ref ~ Bic ~ Pred"}.
+  \item \texttt{ImageSaver}: a \texttt{on\_test\_batch\_end}, desa dins \texttt{<run\_dir>/test\_images/} tres fitxers per imatge: \texttt{<idx>\_out.png}, \texttt{<idx>\_low.png} i \texttt{<idx>\_bic.png}.
+\end{itemize}
+
+\section{Flux d'Execuci\'o: \texttt{train.py} i \texttt{test.py}}
+
+\subsection{Entrenament (\texttt{src/train.py})}
+\begin{enumerate}
+  \item \texttt{load\_dotenv()} carrega \texttt{DATA\_DIR} i \texttt{LOG\_DIR} del \texttt{.env} abans que Hydra resolgui els YAML.
+  \item \texttt{@hydra.main} llegeix \texttt{conf/config.yaml} amb els canvis de terminal i passa \texttt{cfg} a \texttt{train(cfg, run\_dir)}.
+  \item \texttt{pl.seed\_everything(cfg.seed, workers=True)} fixa totes les llavors aleat\`ories.
+  \item Instancia \texttt{datamodule}, \texttt{Experiment} (llegint \texttt{tile\_size} i \texttt{tile\_overlap} amb \texttt{cfg.get}), \texttt{TensorBoardLogger} (amb \texttt{log\_hyperparams} i recompte de par\`ametres) i els callbacks: \texttt{best\_checkpoint} (millor \texttt{loss/validation}), \texttt{last\_checkpoint} (\'ultima \`epoca) i \texttt{ImageLogger()}.
+  \item Executa \texttt{trainer.fit(experiment, datamodule=datamodule)}.
+\end{enumerate}
+
+\subsection{Avaluaci\'o (\texttt{src/test.py})}
+\begin{enumerate}
+  \item Llegeix amb \texttt{argparse} la carpeta \texttt{run\_dir}, els \texttt{overrides} opcionals i \texttt{--checkpoint} (\texttt{best} o \texttt{last}).
+  \item Carrega \texttt{<run\_dir>/.hydra/config.yaml} i hi fusiona els \texttt{overrides}.
+  \item Instancia \texttt{datamodule}, \texttt{Experiment} i \texttt{Trainer} amb \texttt{ImageSaver(run\_dir / "test\_images")}, i executa \texttt{trainer.test(..., ckpt\_path=...)}.
+\end{enumerate}
+
+\section{Comandes R\`apides i Com Estendre el Projecte}
+\begin{lstlisting}
+# Preparar dataset (pre-talla train/ a 512x512; enllaca val/ i test/ 2K)
+python -m src.data.prepare_dataset /ruta/originals /ruta/preparat --symlink-eval
+
+# Entrenar canviant hiperparametres des de terminal
+python -m src.train sampling=4 loss=l1 model.net.blocks=8 optimizer.lr=5e-4 nickname=exp1
+
+# Executar un experiment predefinit de conf/experiment/
+python -m src.train +experiment=srnet_x4_deep
+
+# Avaluar els millors pesos sobre test/
+python -m src.test logs/DIV2K/x4/YYYY-MM-DD/SRNet/exp1
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Afegir un model nou:} crea la classe \texttt{nn.Module} a \texttt{src/models/}, afegeix el seu YAML a \texttt{conf/model/<nom>.yaml} i executa \texttt{python -m src.train model=<nom>}.
+  \item \textbf{Provar una altra degradaci\'o:} afegeix una funci\'o amb la mateixa signatura \texttt{(Tensor, int) -> Tensor} a \texttt{src/data/degradation.py} i passa-la a \texttt{DIV2K}.
+\end{itemize}
+
+\end{document}
