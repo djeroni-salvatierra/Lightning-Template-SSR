@@ -12,6 +12,8 @@ Exemples:
 """
 
 import argparse
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -40,7 +42,18 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         cfg.trainer, logger=False, enable_checkpointing=False, callbacks=[ImageSaver(run_dir / "test_images")]
     )
     ckpt_path = run_dir / "checkpoints" / f"{checkpoint}.ckpt"
-    return trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
+    results = trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
+
+    # Desem les mètriques a disc diferenciant per checkpoint (best/last) per no sobreescriure-les.
+    metrics_path = run_dir / f"test_metrics_{checkpoint}.json"
+    payload = {
+        "checkpoint": checkpoint,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "metrics": results[0] if len(results) == 1 else results,
+    }
+    metrics_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Mètriques de test guardades a {metrics_path}")
+    return results
 
 
 def main() -> None:
