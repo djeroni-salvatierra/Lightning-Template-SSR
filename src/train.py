@@ -1,6 +1,12 @@
 """Entrena un model:  python -m src.train sampling=2 nickname=prova
 
 Les rutes de les dades i dels logs es llegeixen del fitxer .env (DATA_DIR i LOG_DIR).
+
+Exemples:
+    python -m src.train
+    python -m src.train sampling=4 nickname=srnet_x4
+    python -m src.train model.net.blocks=8 optimizer.lr=5e-4 loss=l1
+    python -m src.train +experiment=srnet_x4_deep
 """
 
 from pathlib import Path
@@ -12,7 +18,7 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.utils import instantiate
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import TensorBoardLogger
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from src.callbacks.images import ImageLogger
 from src.base import Experiment
@@ -22,6 +28,9 @@ from src.base import Experiment
 
 def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
     """Entrena el model descrit a ``cfg`` i ho guarda tot dins ``run_dir``."""
+
+    # Fixa la seed dels generadors de nombres aleatoris de Python, NumPy i PyTorch perquè els resultats siguin reproduïbles
+    # workers=True inicialitza la seed de cada subprocés (worker)
     pl.seed_everything(cfg.seed, workers=True)
 
     datamodule = instantiate(cfg.dataset.datamodule)
@@ -32,6 +41,7 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
                             )
 
     logger = TensorBoardLogger(save_dir=run_dir, name="", version="")
+    logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
     num_params = sum(p.numel() for p in experiment.net.parameters())
     logger.experiment.add_text("Parameters", f"{cfg.model.name} = {num_params}")
 
@@ -42,6 +52,8 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         monitor="loss/validation",
         mode="min",
         enable_version_counter=False,  # si es repeteix l'execució, sobreescriu best.ckpt
+        # Si fos True, cada execució afegeix un comptador de versió:
+        # best-v1.ckpt, best-v2.ckpt, etc.
     )
     # Un segon callback en lloc de save_last=True, que falla en algunes versions de Lightning.
     # Sense monitor, guarda sempre el darrer epoch i sobreescriu last.ckpt.
@@ -59,6 +71,9 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
 load_dotenv()  # posa DATA_DIR i LOG_DIR del .env a l'entorn abans que Hydra llegeixi la configuració
 
 
+# Per usar múltiples configuracions sense tocar el codi, crea fitxers dins conf/experiment/
+# i llança'ls amb: python -m src.train +experiment=<nom>. Hydra desa automàticament la
+# configuració final resolta a <run_dir>/.hydra/config.yaml.
 @hydra.main(config_path="../conf", config_name="config", version_base="1.3")
 def main(cfg: DictConfig) -> None:
     # Aquesta és l'única funció (juntament amb test.py) que sap que existeix Hydra

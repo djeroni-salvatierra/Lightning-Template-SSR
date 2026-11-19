@@ -4,6 +4,11 @@ No cal repetir cap hiperparàmetre: es llegeix la configuració que Hydra va gua
 carpeta de l'execució. La ruta de les dades es torna a llegir del .env (DATA_DIR), de manera
 que una execució es pot avaluar en un altre ordinador. Si cal, es poden canviar valors al
 final de la comanda, per exemple ``data_dir=/una/altra/ruta``.
+
+Exemples:
+    python -m src.test logs/DIV2K/x2/2026-01-01/SRNet/prova
+    python -m src.test logs/DIV2K/x2/2026-01-01/SRNet/prova --checkpoint last
+    python -m src.test logs/DIV2K/x2/2026-01-01/SRNet/prova data_dir=/una/altra/ruta
 """
 
 import argparse
@@ -18,7 +23,10 @@ from src.callbacks.images import ImageSaver
 
 
 def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[str, float]]:
-    """Avalua en el conjunt de test els pesos ``checkpoint`` de ``run_dir`` i en guarda les imatges."""
+    """
+    Avalua en el conjunt de test els pesos ``checkpoint`` de ``run_dir`` i en guarda les imatges.
+    Avalua el checkpoint "best.ckpt" per defecte
+    """
     datamodule = instantiate(cfg.dataset.datamodule)
     experiment = Experiment(
         net=instantiate(cfg.model.net),
@@ -36,6 +44,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+
+    # Segons config.yaml, run_dir correspon a
+    # ${log_dir}/${dataset.name}/x${sampling}/${now:%Y-%m-%d}/${model.name}/${nickname}
     parser.add_argument("run_dir", type=Path, help="carpeta de l'execució que es vol avaluar")
     parser.add_argument("overrides", nargs="*", help="valors de la configuració a canviar: clau=valor")
     parser.add_argument("--checkpoint", default="best", choices=["best", "last"])
