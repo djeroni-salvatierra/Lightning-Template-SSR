@@ -24,24 +24,29 @@ Assegura't que tens instal·lat python3.12 i virtualenv (es pot fer amb qualsevo
 
 ## Dataset
 
-Us podeu descarregar les dades del dataset en la següent plana web [DIV2K](https://data.vision.ee.ethz.ch/cvl/DIV2K/).
+Us podeu descarregar les imatges d'alta resolució (HR) del dataset a [DIV2K](https://data.vision.ee.ethz.ch/cvl/DIV2K/) (les de baixa resolució es generen automàticament).
 
-En aquest exemple s'han agafat imatges d'alta resolució tallades de 512x512 i generam les imatges de baixa resolució nosaltres mateixos.
-Si voleu entrenar en condicions diferents haureu d'editar l'script ./src/data/div2k.py.
+El projecte segueix una arquitectura escalable (**Opció D + *tiling***) apta tant per a 50 imatges com per a milers d'imatges 2K:
+1. Col·loca les imatges HR originals (`.png`, `.jpg` o `.jpeg`, de qualsevol resolució) dins `train/`, `validation/` i `test/`.
+2. Executa l'script de preparació per pre-tallar `train/` en sub-imatges de `512x512` (lectura ràpida de disc amb consum de RAM constant) i conservar `validation/` i `test/` en 2K senceres:
+```plaintext
+> python -m src.data.prepare_dataset ${RUTA_ORIGINALS} ${RUTA_PREPARAT}
+```
+*(Opcionalment pots afegir `--symlink-eval` per enllaçar `validation/` i `test/` sense duplicar fitxers.)*
+
+Durant l'entrenament, [`./src/data/div2k.py`](./src/data/div2k.py) llegeix les sub-imatges sota demanda amb *data augmentation* ($D_4$) i pegats de `128x128`. En validació i test, avalua les imatges 2K senceres mitjançant inferència per rajoles solapades ([`./src/models/tiling.py`](./src/models/tiling.py)) per no superar la VRAM de la GPU sense deixar costures.
 
 ```plaintext
-dataset/
-├── train/
-│   ├── img1.png
-│   ├── img2.png
+dataset_preparat/
+├── train/                  # sub-imatges 512x512 generades per prepare_dataset
+│   ├── 0001_s000.png
+│   ├── 0001_s001.png
 │   └── ...
-├── validation/
-│   ├── img1.png
-│   ├── img2.png
+├── validation/             # imatges 2K senceres originals
+│   ├── 0801.png
 │   └── ...
-└── test/
+└── test/                   # imatges 2K senceres originals
     ├── img1.png
-    ├── img2.png
     └── ...
 ```
 

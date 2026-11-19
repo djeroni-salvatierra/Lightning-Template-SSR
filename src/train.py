@@ -34,11 +34,13 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
     pl.seed_everything(cfg.seed, workers=True)
 
     datamodule = instantiate(cfg.dataset.datamodule)
-    experiment=Experiment(
-                        net=instantiate(cfg.model.net),
-                        loss=instantiate(cfg.loss),
-                        optimizer=instantiate(cfg.optimizer),
-                            )
+    experiment = Experiment(
+        net=instantiate(cfg.model.net),
+        loss=instantiate(cfg.loss),
+        optimizer=instantiate(cfg.optimizer),
+        tile_size=cfg.get("tile_size", 512),
+        tile_overlap=cfg.get("tile_overlap", 32),
+    )
 
     logger = TensorBoardLogger(save_dir=run_dir, name="", version="")
     logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))

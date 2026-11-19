@@ -2,3 +2,6 @@ _target_: lightning.pytorch.Trainer
 max_epochs: 100
 accelerator: auto    # GPU si n'hi ha, CPU si no
 devices: 1
+# Precisió mixta FP16/FP32: aprofita els Tensor Cores de la RTX 3060 (~1,5-2x més ràpid i menys VRAM).
+# Si executes en CPU sense GPU, pots sobreescriure-ho amb: trainer.precision=32-true
+precision: 16-mixed

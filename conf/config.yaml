@@ -15,6 +15,11 @@ sampling: 2          # factor de super resolució: 2, 4 o 8
 seed: 42
 nickname: default    # nom de l'execució
 
+# Inferència per rajoles (només validació i test): evita quedar sense VRAM (6 GiB) en imatges 2K.
+# tile_overlap=32 px HR cobreix el camp receptiu de SRNet perquè no hi hagi costures visibles.
+tile_size: 512
+tile_overlap: 32
+
 hydra:
   run:
     # Cada execució té la seva carpeta. Hydra hi guarda la configuració usada a .hydra/config.yaml

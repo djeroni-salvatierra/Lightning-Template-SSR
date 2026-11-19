@@ -4,6 +4,15 @@ datamodule:
   _target_: src.data.div2k.DIV2KDataModule
   path: ${data_dir}
   sampling: ${sampling}
-  patch_size: 64
-  batch_size: 4
+  # Opció D: train/ conté sub-imatges 512x512 pre-tallades amb `python -m src.data.prepare_dataset`.
+  # De cada sub-imatge n'extraiem pegats aleatoris de 128x128 (16x16 LR a x8 >= kernel 17).
+  patch_size: 128
+  # null => en validació avaluam les imatges 2K senceres (amb tiling) per tenir mètriques fidels al test.
+  val_patch_size: null
+  # Amb ~600 sub-imatges pre-tallades (a partir de 50 imatges 2K), 1 pegat/sub-imatge ja dona ~75 passos/època.
+  # Si vols èpoques més llargues, pots apujar-ho des de terminal: dataset.datamodule.patches_per_image=4
+  patches_per_image: 1
+  # Simetries D4 (flips H/V i rotacions 90º) per multiplicar x8 la varietat sense duplicar dades.
+  augment: true
+  batch_size: 8
   num_workers: 8

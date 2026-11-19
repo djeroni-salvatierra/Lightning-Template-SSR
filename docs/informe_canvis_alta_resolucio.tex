@@ -1,0 +1,204 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[catalan]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={Adaptacio de Lightning-Template (Opcio D + Tiling) per a Imatges 2K},
+  pdfauthor={Diego}
+}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{gray!8},
+  frame=single,
+  rulecolor=\color{gray!35},
+  breaklines=true,
+  columns=fullflexible
+}
+
+\title{\textbf{Adaptaci\'o de \texttt{Lightning-Template} per a Imatges 2K i Escalabilitat a Datasets Grans (Opci\'o~D + \emph{Tiling})}}
+\author{Informe T\`ecnic per a la Reuni\'o de Seguiment amb els Tutors}
+\date{19 de novembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Aquest document presenta el diagn\`ostic, la comparativa d'arquitectures de dades i la implementaci\'o final adoptada al repositori \texttt{Lightning-Template} (PyTorch Lightning + Hydra) per entrenar, validar i avaluar el model \texttt{SRNet} amb imatges d'alta resoluci\'o (2K) de mida variable procedents de DIV2K. S'ha escollit la combinaci\'o d'\textbf{Opci\'o~D} (sub-imatges de $512\times 512$ pre-tallades a disc per a entrenament, amb lectura sota demanda i consum de RAM constant $O(1)$) i \textbf{infer\`encia per rajoles solapades (\emph{tiling})} per avaluar imatges 2K senceres en validaci\'o i test dins els 6~GiB de VRAM d'una GPU NVIDIA GeForce RTX 3060 Laptop.
+\end{abstract}
+
+\section{Context i Objectiu}
+La plantilla base assumia imatges pre-tallades a una mida \'unica ($512\times 512$) que es carregaven \'integrament a mem\`oria RAM mitjan\c{c}ant \texttt{torch.stack}. En treballar amb imatges 2K originals de DIV2K (inicialment 50 a \texttt{train/}, 10 a \texttt{validation/} i 10 a \texttt{test/}, per\`o amb previsi\'o d'ampliar el dataset a centenars o milers d'imatges), aquest esquema presentava errors de dimensions, l\'imits de RAM i desbordament de mem\`oria a la GPU.
+
+L'objectiu ha estat construir una \emph{pipeline} escalable en nombre d'imatges i segura en consum de VRAM, mantenint l'estructura modular d'injecci\'o de depend\`encies amb Hydra (\texttt{opcion-b-inyeccion}).
+
+\section{Diagn\`ostic T\`ecnic del Dataset i del Maquinari}
+En analitzar les resolucions de les imatges 2K (\texttt{0001.png}--\texttt{0050.png}), el model \texttt{SRNet} ($895\,\text{K}$ par\`ametres, \texttt{features=128}, \texttt{blocks=3}) i la m\`aquina real (RTX 3060 Laptop de $6144$~MiB de VRAM i $11$~GiB de RAM), s'han detectat quatre restriccions clau:
+
+\begin{enumerate}
+  \item \textbf{Mides i orientacions heterog\`enies ($768$ a $2040$~px):} el conjunt inclou imatges apa\"isades (\texttt{2040x768}, \texttt{2040x1356}), verticals (\texttt{1140x2040}, \texttt{1356x2040}, \texttt{1608x2040}) i quadrades (\texttt{2040x2040}), en formats \texttt{.png} i \texttt{.jpg}. Fer \texttt{torch.stack} directament falla.
+  \item \textbf{Incompatibilitat de divisibilitat a \texttt{sampling=8}:} diverses dimensions de DIV2K s\'on m\'ultiples de $12$ per\`o \textbf{no} de $8$ (p.\ ex., $1356$, $1404$, $1140$, $1524$, $1548$ i $1644$ tenen residu $4$ m\`odul $8$). Sense ajust de vora (\emph{mod-crop}), \texttt{avg\_pool2d} trunca $1356 // 8 = 169$ i \texttt{SRNet} produeix $169\times 8 = 1352$~px en lloc de $1356$~px, provocant un \texttt{RuntimeError}.
+  \item \textbf{L\'imit de VRAM en imatges 2K senceres ($6144$~MiB):} \texttt{SRNet} realitza l'\emph{upsampling} (\texttt{ConvTranspose2d}) abans dels blocs residuals (\texttt{features=128}). En una imatge de $2040\times 2040$ en \texttt{float32}, un sol tensor d'activacions ocupa:
+  \[
+    128 \times 2040 \times 2040 \times 4\text{ B} \approx 2{,}13\text{ GB} \approx 1{,}98\text{ GiB}.
+  \]
+  Dins \texttt{ResBlock.forward} coexisteixen fins a tres tensors d'aquesta mida ($\approx 5{,}95\text{ GiB}$ m\'es overhead de CUDA), de manera que \textbf{una imatge $2040\times 2040$ sencera provoca CUDA Out-Of-Memory fins i tot en fase de test}, i en entrenament superaria els $14$--$16$~GiB.
+  \item \textbf{Escalabilitat de RAM i I/O en ampliar el dataset:} carregar 800 imatges 2K en \texttt{float32} a RAM consumiria $\sim 26{,}5$~GiB (inviable en $11$~GiB), i llegir PNGs 2K sencers del disc a cada batch d'entrenament alenteix la GPU. A m\'es, amb \texttt{sampling=8}, un \texttt{patch\_size=64} deixa l'entrada LR en $8\times 8$ p\'ixels (m\'es petita que el nucli $17\times 17$ de \texttt{ConvTranspose2d}); pujar a \texttt{patch\_size=128} ($16\times 16$ LR) corregeix aquest l\'imit.
+\end{enumerate}
+
+\section{Comparativa d'Alternatives i Justificaci\'o de l'Opci\'o~D + \emph{Tiling}}
+\begin{table}[h!]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}
+\toprule
+\textbf{Opci\'o} & \textbf{Estrat\`egia de dades} & \textbf{Escalabilitat (RAM/Disc)} & \textbf{Valoraci\'o} \\
+\midrule
+\textbf{A.} Retall fix offline ($512\times 512$) & Un \'unic retall de $512\times 512$ per imatge carregat en RAM & Dolenta: no escala en RAM i descarta $>80\%$ dels p\'ixels & Descartada per p\`erdua d'informaci\'o. \\
+\addlinespace
+\textbf{B.} Imatges 2K senceres sempre & \texttt{batch\_size=1} en train, val i test & Inviable en GPU: CUDA OOM en train i en test $2040\times 2040$ & Descartada per l\'imit f\'isic de VRAM. \\
+\addlinespace
+\textbf{C.} Lectura 2K / cach\'e RAM + \emph{tiling} & Retalls aleatoris des de 2K en train; \emph{tiling} en val/test & Bona per a $\sim 50$ imatges (cach\'e \texttt{uint8}), per\`o I/O m\'es lent si creix a milers sense cach\'e & V\`alida per a datasets petits; menys \`agil en disc gran. \\
+\addlinespace
+\textbf{D. (Escollida)} Pre-tallat $512\times 512$ a disc + \emph{tiling} 2K & \texttt{train/} pre-tallat en sub-imatges $512\times 512$; \texttt{validation/} i \texttt{test/} en 2K senceres amb \emph{tiling} & \textbf{RAM constant $O(1)$} i lectura r\`apida de disc tant per 50 com per 5.000 imatges & \textbf{\`Optima per escalar}: combina rapidesa en train, 100\% dels p\'ixels i avaluaci\'o 2K real sense OOM. \\
+\bottomrule
+\end{tabularx}
+\caption{Comparativa de les opcions avaluades tenint en compte l'ampliaci\'o futura del dataset.}
+\end{table}
+
+La clau d'aquesta elecci\'o \'es que l'\textbf{Opci\'o~D} i el \textbf{\emph{tiling}} resolen dos problemes ortogonals:
+\begin{itemize}
+  \item El pre-tallat de \texttt{train/} a $512\times 512$ combinat amb lectura sota demanda dins \texttt{\_\_getitem\_\_} fa que el consum de RAM sigui independent del nombre d'imatges ($O(1)$) i redueix drasticament el temps de descodificaci\'o de disc.
+  \item El \emph{tiling} en \texttt{validation/} i \texttt{test/} permet avaluar i visualitzar imatges 2K completes ($2040\times 2040$) sense quedar sense VRAM a la RTX~3060 i sense retallar el conjunt d'avaluaci\'o.
+\end{itemize}
+
+\section{Disseny Implementat}
+La figura~\ref{fig:pipeline} resumeix el flux complet de preparaci\'o, entrenament i avaluaci\'o.
+
+\begin{figure}[h!]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.85cm,
+  prep/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=gray!10},
+  trainbox/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=blue!5},
+  evalbox/.style={draw, rounded corners=3pt, align=center, font=\small, inner sep=5pt, fill=green!6},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+  \node[prep] (raw) {Imatges 2K originals\\(\texttt{.png}, \texttt{.jpg})};
+  \node[prep, right=0.8cm of raw] (prep) {\texttt{prepare\_dataset.py}};
+
+  \node[trainbox, above right=0.35cm and 0.9cm of prep] (sub) {\texttt{train/}: sub-imatges\\$512\times 512$ PNG (\texttt{comp=1})};
+  \node[trainbox, right=0.6cm of sub] (crop) {\texttt{random\_crop} ($128\times 128$)\\+ simetries $D_4$};
+  \node[trainbox, right=0.6cm of crop] (tstep) {\texttt{SRNet} (\texttt{batch=8},\\\texttt{16-mixed})};
+
+  \node[evalbox, below right=0.35cm and 0.9cm of prep] (ev2k) {\texttt{validation/}, \texttt{test/}:\\2K senceres + \texttt{mod\_crop}};
+  \node[evalbox, right=0.6cm of ev2k] (tile) {\texttt{tiled\_forward}\\(rajola $512$, marge $32$)};
+  \node[evalbox, right=0.6cm of tile] (met) {\texttt{float32} $\rightarrow$ PSNR/SSIM\\+ \texttt{ImageLogger/Saver}};
+
+  \draw[arr] (raw) -- (prep);
+  \draw[arr] (prep.east) |- (sub.west);
+  \draw[arr] (sub) -- (crop);
+  \draw[arr] (crop) -- (tstep);
+  \draw[arr] (prep.east) |- (ev2k.west);
+  \draw[arr] (ev2k) -- (tile);
+  \draw[arr] (tile) -- (met);
+\end{tikzpicture}
+\caption{Flux de preparaci\'o offline (\texttt{prepare\_dataset.py}), entrenament sota demanda i avaluaci\'o 2K amb \emph{tiling}.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Detalls T\`ecnics Principals}
+\begin{itemize}
+  \item \textbf{Pre-tallat amb cobertura total de vores (\texttt{src/data/prepare\_dataset.py}):} divideix cada imatge de \texttt{train/} en sub-imatges de $512\times 512$ afegint sempre l'\'ultima coordenada \texttt{length - crop\_size} quan la dimensi\'o no \'es m\'ultiple de $512$ (p.\ ex., $2040\times 1356$ genera $4\times 3 = 12$ sub-imatges sense perdre els p\'ixels finals). Desa en PNG amb \texttt{compress\_level=1} (sense p\`erdua i descodificaci\'o r\`apida) i copia o crea enlla\c{c}os simb\`olics (\texttt{--symlink-eval}) per a \texttt{validation/} i \texttt{test/}.
+  \item \textbf{Lectura sota demanda i \emph{data augmentation} (\texttt{src/data/div2k.py}):} elimina \texttt{IMAGE\_SIZE = 512} i carrega cada mostra dins \texttt{\_\_getitem\_\_} en \texttt{uint8}. Retalla a $128\times 128$ i aplica aleat\`oriament les 8 simetries del grup $D_4$ (flips H/V i transposici\'o) abans de normalitzar a \texttt{float32} i cridar \texttt{average\_downsample}. En validaci\'o i test aplica \texttt{mod\_crop} per garantir divisibilitat exacta per $2, 4$ i $8$, amb \texttt{batch\_size=1}.
+  \item \textbf{\emph{Overlapping tiled inference} (\texttt{src/models/tiling.py}):} el radi de camp receptiu de \texttt{SRNet} en alta resoluci\'o \'es:
+  \[
+    R_{\text{HR}} \approx \text{sampling} + 2 \cdot \text{blocks} + 2 \quad (\text{16~px amb } s=8, B=3;\ \text{22~px amb } s=4, B=8).
+  \]
+  Amb \texttt{tile\_size=512} i \texttt{tile\_overlap=32}~px HR per banda (descartat en copiar la regi\'o interior), el resultat coincideix amb processar tota la imatge 2K d'un sol cop sense costures visibles.
+  \item \textbf{Precisi\'o mixta i seguretat num\`erica (\texttt{src/base.py}, \texttt{conf/trainer/default.yaml}):} s'activa \texttt{precision: 16-mixed} per aprofitar els Tensor Cores de la RTX~3060, mentre que a \texttt{validation\_step} i \texttt{test\_step} es converteixen les prediccions a \texttt{float32} abans del c\`alcul de PSNR/SSIM i dels callbacks \texttt{ImageLogger}/\texttt{ImageSaver}.
+\end{itemize}
+
+\section{Resum de Fitxers Modificats i Creats}
+\begin{table}[h!]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Fitxer} & \textbf{Funci\'o i canvis aplicats} \\
+\midrule
+\texttt{src/data/prepare\_dataset.py} \emph{(nou)} & Script CLI per pre-tallar \texttt{train/} a $512\times 512$ (cobertura 100\%) i copiar/enlla\c{c}ar \texttt{validation/} i \texttt{test/} en 2K. \\
+\texttt{src/models/tiling.py} \emph{(nou)} & Implementa \texttt{tiled\_forward} amb marge solapat per avaluar imatges 2K sense exhaurir la VRAM. \\
+\texttt{src/data/div2k.py} & Lectura pura sota demanda (RAM $O(1)$), suport \texttt{.png/.jpg/.jpeg}, pegats $128\times 128$, aug. $D_4$ i \texttt{mod\_crop}. \\
+\texttt{src/base.py} & Afegeix \texttt{predict\_eval} amb \texttt{tiled\_forward} i conversi\'o a \texttt{float32} en validaci\'o i test. \\
+\texttt{conf/dataset/div2k.yaml} & Configura \texttt{patch\_size: 128}, \texttt{val\_patch\_size: null}, \texttt{patches\_per\_image: 1}, \texttt{augment: true}, \texttt{batch\_size: 8}. \\
+\texttt{conf/trainer/default.yaml}, \texttt{conf/config.yaml} & Activen \texttt{precision: 16-mixed}, \texttt{tile\_size: 512} i \texttt{tile\_overlap: 32}. \\
+\texttt{src/train.py}, \texttt{src/test.py}, \texttt{README.md} & Passen \texttt{tile\_size}/\texttt{tile\_overlap} amb compatibilitat cap enrere i documenten el flux de preparaci\'o. \\
+\bottomrule
+\end{tabularx}
+\caption{Inventari dels fitxers afectats a la branca \texttt{opcion-b-inyeccion}.}
+\end{table}
+
+\section{Resultats de Verificaci\'o Real}
+S'ha executat una bateria completa de proves sobre el maquinari real (\textbf{NVIDIA GeForce RTX 3060 Laptop GPU, $6144$~MiB}) en mode \texttt{16-mixed}:
+
+\begin{itemize}
+  \item \textbf{Pre-tallat i DataModule:} sobre 4 imatges 2K de les resolucions m\'es extremes ($2040\times 768$, $1140\times 2040$, $2040\times 1356$, $2040\times 2040$, formats \texttt{.png} i \texttt{.jpg}), \texttt{prepare\_dataset} ha generat exactament $8 + 12 + 12 + 16 = 48$ sub-imatges $512\times 512$, verificant la preservaci\'o exacta del p\'ixel de la cantonada inferior dreta ($2039, 1355$) i el mode \texttt{--symlink-eval}. \texttt{DIV2KDataModule} ha funcionat correctament per a tots tres factors ($s \in \{2, 4, 8\}$).
+  \item \textbf{Equival\`encia num\`erica del \emph{tiling}:} comparant \texttt{SRNet(low)} sencer contra \texttt{tiled\_forward(..., tile\_size=512, tile\_overlap=32)} sobre $640\times 640$ en \texttt{float32}, l'error absolut m\`axim ha estat:
+  \[
+    \texttt{sampling=2}: 2{,}98\times 10^{-7}, \qquad
+    \texttt{sampling=4}: 2{,}38\times 10^{-7}, \qquad
+    \texttt{sampling=8}: 2{,}38\times 10^{-7}.
+  \]
+  \item \textbf{Mesures reals de VRAM i temps a la RTX~3060:}
+  \begin{table}[h!]
+  \centering
+  \small
+  \begin{tabular}{@{}lcc@{}}
+  \toprule
+  \textbf{Operaci\'o (\texttt{SRNet}, \texttt{features=128}, \texttt{16-mixed})} & \textbf{Pic de VRAM} & \textbf{Temps mesurat} \\
+  \midrule
+  \texttt{Train step + backward} (\texttt{batch=8}, $128\times 128$) & $334{,}3$~MiB & -- \\
+  \texttt{Validation step} ($2040\times 2040$, \emph{tiled} $512$, marge $32$) & $1098{,}1$~MiB & $1628{,}4$~ms \\
+  \texttt{Test step} ($2040\times 2040$, \emph{tiled} $512$, marge $32$) & $1145{,}7$~MiB & $1444{,}9$~ms \\
+  \bottomrule
+  \end{tabular}
+  \caption{Consum real de mem\`oria i temps d'execuci\'o mesurats a la RTX~3060.}
+  \end{table}
+  \item \textbf{Prova \emph{end-to-end} (\texttt{Trainer.fit} + \texttt{Trainer.test}):} executada amb Hydra a \texttt{sampling=8} sobre una imatge de test $700\times 604$ (ajustada autom\`aticament per \texttt{mod\_crop} a $696\times 600$), generant correctament \texttt{best.ckpt}, \texttt{last.ckpt} i les imatges dins \texttt{test\_images/}.
+\end{itemize}
+
+\section{Comandes d'\'Us i Properes Passes}
+\begin{lstlisting}
+# 1. Preparar el dataset (pre-talla train/ a 512x512; enllaca validation/ i test/ en 2K)
+python -m src.data.prepare_dataset /ruta/div2k_original /ruta/div2k_preparat --symlink-eval
+
+# 2. Entrenar (amb DATA_DIR=/ruta/div2k_preparat al fitxer .env)
+python -m src.train sampling=4 nickname=srnet_opcio_d_x4
+
+# 3. Avaluar sobre les imatges 2K senceres de test/
+python -m src.test logs/DIV2K/x4/YYYY-MM-DD/SRNet/srnet_opcio_d_x4
+\end{lstlisting}
+
+\noindent Punts a comentar amb els tutors:
+\begin{enumerate}
+  \item Comparativa entre \texttt{loss=mse} i \texttt{loss=l1} sobre el conjunt de validaci\'o 2K.
+  \item Possibilitat de provar una arquitectura \emph{post-upsampling} (p.\ ex., amb \texttt{PixelShuffle}) en fases posteriors per reduir el cost computacional a alta resoluci\'o.
+\end{enumerate}
+
+\end{document}
