@@ -38,6 +38,7 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         net=instantiate(cfg.model.net),
         loss=instantiate(cfg.loss),
         optimizer=instantiate(cfg.optimizer),
+        # Per si alguna execució antiga no té aquelles claus al seu YAML, valor de seguretat
         tile_size=cfg.get("tile_size", 512),
         tile_overlap=cfg.get("tile_overlap", None),
     )
