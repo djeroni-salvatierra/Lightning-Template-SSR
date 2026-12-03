@@ -1,0 +1,27 @@
+# @package _global_
+# Entrenament SSR (RGB -> 31 bandes) sobre CAVE amb CNN residual (SSRNet):
+#   python -m src.train +experiment=ssr_cave_cnn nickname=baseline_ssr
+defaults:
+  - override /model: ssrnet
+  - override /dataset: cave
+  - override /loss: ssr
+  - override /optimizer: adamw
+
+sampling: 1
+nickname: ssr_cnn_baseline
+tile_size: 512
+tile_overlap: null
+
+metrics:
+  _target_: src.metrics.ssr.build_ssr_metrics
+  ratio: ${sampling}
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  _partial_: true
+  T_max: ${trainer.max_epochs}
+  eta_min: 1.0e-6
+
+trainer:
+  max_epochs: 150
+  precision: 16-mixed

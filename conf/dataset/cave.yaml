@@ -1,0 +1,18 @@
+name: CAVE
+in_channels: 3
+out_channels: 31
+srf_path: conf/assets/cave_spectral_response.csv
+datamodule:
+  _target_: src.data.cave_dataset.CAVEDataModule
+  root: complete_ms_data
+  split_path: conf/assets/cave_file_list.yaml
+  srf_path: ${dataset.srf_path}
+  sampling: ${sampling}
+  task: ssr
+  patch_size: 128
+  val_patch_size: null
+  patches_per_scene: 32
+  augment: true
+  batch_size: 8
+  num_workers: 4
+  use_cache: true

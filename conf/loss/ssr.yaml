@@ -1,0 +1,6 @@
+_target_: src.losses.ssr.SSRLoss
+w_charb: 1.0
+w_sam: 0.05
+w_srf: 0.1
+srf_path: ${dataset.srf_path}
+eps: 1.0e-3

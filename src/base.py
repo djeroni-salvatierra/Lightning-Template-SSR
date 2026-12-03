@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterable
+from typing import Any
 
 import lightning.pytorch as pl
 from torch import Tensor, nn
@@ -25,6 +26,9 @@ class Experiment(pl.LightningModule):
             imatges 2K. Si és ``None``, processa la imatge sencera d'un sol cop.
         tile_overlap: marge de context solapat entre rajoles (en px HR). Si és ``None``,
             es calcula automàticament segons el camp receptiu del model.
+        metrics: col·lecció de mètriques a registrar en validació i test. Si és ``None``,
+            usa PSNR i SSIM estàndard per a RGB.
+        scheduler: funció opcional que, donat l'optimitzador, retorna un ``lr_scheduler``.
     """
 
     def __init__(
@@ -34,22 +38,26 @@ class Experiment(pl.LightningModule):
         optimizer: Callable[[Iterable[nn.Parameter]], Optimizer],
         tile_size: int | None = 512,
         tile_overlap: int | None = None,
+        metrics: MetricCollection | None = None,
+        scheduler: Callable[[Optimizer], Any] | None = None,
     ) -> None:
         """Inicialitza l'experiment amb el model, la funció de pèrdua, l'optimitzador i les mètriques."""
         super().__init__()
         self.net = net
         self.loss = loss
         self.optimizer_factory = optimizer
+        self.scheduler_factory = scheduler
         self.tile_size = tile_size
         self.tile_overlap = tile_overlap
 
-        # Col·lecció de mètriques d'imatge (esperen valors normalitzats entre 0 i 1)
-        metrics = MetricCollection(
-            {
-                "PSNR": PeakSignalNoiseRatio(data_range=1.0),
-                "SSIM": StructuralSimilarityIndexMeasure(data_range=1.0),
-            }
-        )
+        # Col·lecció de mètriques (per defecte PSNR i SSIM RGB; en SSR s'injecta build_ssr_metrics)
+        if metrics is None:
+            metrics = MetricCollection(
+                {
+                    "PSNR": PeakSignalNoiseRatio(data_range=1.0),
+                    "SSIM": StructuralSimilarityIndexMeasure(data_range=1.0),
+                }
+            )
         # Clonam les mètriques per separar els acumuladors de validació i test
         self.validation_metrics = metrics.clone(postfix="/validation")
         self.test_metrics = metrics.clone(postfix="/test")
@@ -106,6 +114,15 @@ class Experiment(pl.LightningModule):
         self.log_dict(self.test_metrics)
         return {"high": high_f32, "low": low.float(), "pred": pred}
 
-    def configure_optimizers(self) -> Optimizer:
-        """Construeix i retorna l'optimitzador amb els paràmetres del model."""
-        return self.optimizer_factory(self.parameters())
+    def configure_optimizers(self) -> Optimizer | dict[str, Any]:
+        """Construeix i retorna l'optimitzador (i opcionalment el scheduler) del model."""
+        opt = self.optimizer_factory(self.parameters())
+        if self.scheduler_factory is None:
+            return opt
+        return {
+            "optimizer": opt,
+            "lr_scheduler": {
+                "scheduler": self.scheduler_factory(opt),
+                "interval": "epoch",
+            },
+        }

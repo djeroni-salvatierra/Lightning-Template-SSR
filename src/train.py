@@ -20,8 +20,9 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import TensorBoardLogger
 from omegaconf import DictConfig, OmegaConf
 
-from src.callbacks.images import ImageLogger
 from src.base import Experiment
+from src.callbacks.images import ImageLogger
+from src.data.cave_dataset import load_srf
 
 
 
@@ -34,6 +35,10 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
     pl.seed_everything(cfg.seed, workers=True)
 
     datamodule = instantiate(cfg.dataset.datamodule)
+    metrics = instantiate(cfg.metrics) if cfg.get("metrics") else None
+    scheduler = instantiate(cfg.scheduler) if cfg.get("scheduler") else None
+    srf = load_srf(cfg.dataset.srf_path) if cfg.dataset.get("srf_path") else None
+
     experiment = Experiment(
         net=instantiate(cfg.model.net),
         loss=instantiate(cfg.loss),
@@ -41,6 +46,8 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         # Per si alguna execució antiga no té aquelles claus al seu YAML, valor de seguretat
         tile_size=cfg.get("tile_size", 512),
         tile_overlap=cfg.get("tile_overlap", None),
+        metrics=metrics,
+        scheduler=scheduler,
     )
 
     logger = TensorBoardLogger(save_dir=run_dir, name="", version="")
@@ -65,7 +72,7 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         filename="last",
         enable_version_counter=False,
     )
-    callbacks = [best_checkpoint, last_checkpoint, ImageLogger()]
+    callbacks = [best_checkpoint, last_checkpoint, ImageLogger(srf=srf)]
     trainer = instantiate(cfg.trainer, logger=logger, callbacks=callbacks)
     trainer.fit(experiment, datamodule=datamodule)
     return trainer

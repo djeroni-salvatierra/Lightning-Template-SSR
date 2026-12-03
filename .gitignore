@@ -13,6 +13,10 @@ outputs/
 multirun/
 *.ckpt
 
+# Datasets locals
+complete_ms_data/
+cache/
+
 # Local
 .env
 .idea/

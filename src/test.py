@@ -22,6 +22,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from src.base import Experiment
 from src.callbacks.images import ImageSaver
+from src.data.cave_dataset import load_srf
 
 
 def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[str, float]]:
@@ -30,6 +31,9 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
     Avalua el checkpoint "best.ckpt" per defecte
     """
     datamodule = instantiate(cfg.dataset.datamodule)
+    metrics = instantiate(cfg.metrics) if cfg.get("metrics") else None
+    srf = load_srf(cfg.dataset.srf_path) if cfg.dataset.get("srf_path") else None
+
     experiment = Experiment(
         net=instantiate(cfg.model.net),
         loss=instantiate(cfg.loss),
@@ -37,9 +41,13 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         # cfg.get(...) manté compatibilitat amb execucions antigues que no tenien aquestes claus.
         tile_size=cfg.get("tile_size", 512),
         tile_overlap=cfg.get("tile_overlap", None),
+        metrics=metrics,
     )
     trainer = instantiate(
-        cfg.trainer, logger=False, enable_checkpointing=False, callbacks=[ImageSaver(run_dir / "test_images")]
+        cfg.trainer,
+        logger=False,
+        enable_checkpointing=False,
+        callbacks=[ImageSaver(run_dir / "test_images", srf=srf)],
     )
     ckpt_path = run_dir / "checkpoints" / f"{checkpoint}.ckpt"
     results = trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
