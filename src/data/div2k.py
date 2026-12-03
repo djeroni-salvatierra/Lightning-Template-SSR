@@ -64,6 +64,7 @@ class DIV2K(Dataset):
         if not subset_dir.is_dir():
             raise FileNotFoundError(f"No existeix la carpeta del subconjunt: {subset_dir}")
 
+        # Mira les imatges del subset triat
         image_paths = sorted(
             p for p in subset_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
         )

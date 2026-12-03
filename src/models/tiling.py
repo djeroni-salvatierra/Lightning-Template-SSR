@@ -47,13 +47,18 @@ def estimate_receptive_radius(net: nn.Module, scale: int) -> int:
         if isinstance(module, nn.Conv2d):
             kh, kw = _pair(module.kernel_size)
             dh, dw = _pair(module.dilation)
+            # Un nucli k té 1 píxel central i (k-1)//2 veïns per banda (multiplicat per dilation).
+            # En posar capes una darrere l'altra, el radi total és la suma de cada capa.
             conv_radius += max(((kh - 1) * dh) // 2, ((kw - 1) * dw) // 2)
         elif isinstance(module, nn.ConvTranspose2d):
             kh, kw = _pair(module.kernel_size)
             dh, dw = _pair(module.dilation)
+            # En SRNet, up_kernel = 2*sampling + 1, així que ((2*s + 1) - 1) // 2 = sampling.
             deconv_radius += max(((kh - 1) * dh) // 2, ((kw - 1) * dw) // 2)
 
     if has_pixel_shuffle:
+        # Si l'upsampling és al final (PixelShuffle), les Conv2d operen en baixa resolució:
+        # 1 píxel de radi en LR equival a `scale` píxels en HR.
         conv_radius *= scale
 
     return conv_radius + deconv_radius

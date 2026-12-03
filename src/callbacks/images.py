@@ -20,6 +20,8 @@ class ImageLogger(pl.Callback):
         if batch_idx != 0 or trainer.sanity_checking:
             return
         high, low, pred = outputs["high"], outputs["low"], outputs["pred"]
+        # Tant `pred` (pel residu) com la bicúbica (per petits *overshoots* prop de vores)
+        # poden sortir lleugerament de [0, 1]; clamp(0, 1) evita valors invàlids a TensorBoard.
         rows = torch.cat([high, bicubic_upsample(low, like=high), pred], dim=3).clamp(0, 1)
         grid = make_grid(rows.cpu(), nrow=1)
         trainer.logger.experiment.add_image("Image comparison: Ref ~ Bic ~ Pred", grid, trainer.current_epoch)
