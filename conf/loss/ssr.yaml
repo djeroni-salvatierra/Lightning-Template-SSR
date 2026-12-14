@@ -1,6 +1,7 @@
+# Pèrdua combinada per a SSR (tot calculat en float32 per estabilitat amb 16-mixed)
 _target_: src.losses.ssr.SSRLoss
-w_charb: 1.0
-w_sam: 0.05
-w_srf: 0.1
+w_charb: 1.0    # pes de Charbonnier (L1 suau): nitidesa espacial i estabilitat
+w_sam: 0.05     # pes de SAM: penalitza l'angle entre espectres de 31 bandes
+w_srf: 0.1      # pes de consistència física: SRF(pred) ha de coincidir amb l'RGB real
 srf_path: ${dataset.srf_path}
 eps: 1.0e-3

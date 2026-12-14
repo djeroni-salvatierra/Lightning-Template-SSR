@@ -1,4 +1,5 @@
+# _partial_: Hydra retorna una fàbrica parcial; Experiment hi passa self.parameters() en configurar l'optimitzador.
 _target_: torch.optim.AdamW
 _partial_: true
-lr: 3.0e-4
-weight_decay: 1.0e-4
+lr: 3.0e-4           # taxa d'aprenentatge inicial (estable per a SSRNet sense BatchNorm)
+weight_decay: 1.0e-4 # regularització L2 desacoblada

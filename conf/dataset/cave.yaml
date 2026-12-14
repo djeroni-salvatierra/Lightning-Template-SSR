@@ -1,3 +1,4 @@
+# Dataset multiespectral CAVE (32 escenes x 31 bandes espectrals de 400-700 nm)
 name: CAVE
 in_channels: 3
 out_channels: 31
@@ -5,14 +6,14 @@ srf_path: conf/assets/cave_spectral_response.csv
 datamodule:
   _target_: src.data.cave_dataset.CAVEDataModule
   root: complete_ms_data
-  split_path: conf/assets/cave_file_list.yaml
-  srf_path: ${dataset.srf_path}
+  split_path: conf/assets/cave_file_list.yaml  # 20 train (inclou watercolors_ms) / 6 val / 6 test
+  srf_path: ${dataset.srf_path}               # matriu de resposta espectral Nikon D700
   sampling: ${sampling}
-  task: ssr
-  patch_size: 128
-  val_patch_size: null
-  patches_per_scene: 32
-  augment: true
+  task: ssr            # "ssr" (entrada RGB HR) o "lssr" (entrada RGB LR reduïda x sampling)
+  patch_size: 128      # pegats aleatoris 128x128 en entrenament
+  val_patch_size: null # null => avalua les escenes senceres (512x512) en validació
+  patches_per_scene: 32  # 20 escenes x 32 pegats = 640 mostres/època (80 passos amb batch=8)
+  augment: true        # flips H/V + rotacions 90 graus aplicats conjuntament a entrada i GT
   batch_size: 8
   num_workers: 4
-  use_cache: true
+  use_cache: true      # guarda cada split simulat a complete_ms_data/cache/ per arrencar ràpid

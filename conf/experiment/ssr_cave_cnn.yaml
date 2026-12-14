@@ -7,15 +7,17 @@ defaults:
   - override /loss: ssr
   - override /optimizer: adamw
 
-sampling: 1
+sampling: 1              # SSR pura (mateixa resolució espacial HxW)
 nickname: ssr_cnn_baseline
-tile_size: 512
-tile_overlap: null
+tile_size: 512           # en CAVE (512x512) cap en 1 rajola; evita OOM si mai es proven imatges grans
+tile_overlap: null       # automàtic segons el camp receptiu del model
 
+# Mètriques estàndard d'SSR registrades a validació i test (desades a test_metrics_*.json)
 metrics:
   _target_: src.metrics.ssr.build_ssr_metrics
   ratio: ${sampling}
 
+# Redueix suaument el learning rate fins a eta_min al llarg de totes les èpoques
 scheduler:
   _target_: torch.optim.lr_scheduler.CosineAnnealingLR
   _partial_: true
@@ -24,4 +26,4 @@ scheduler:
 
 trainer:
   max_epochs: 150
-  precision: 16-mixed
+  precision: 16-mixed    # aprofita Tensor Cores de la RTX 3060 reduint VRAM i temps

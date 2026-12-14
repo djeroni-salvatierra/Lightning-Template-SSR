@@ -20,6 +20,8 @@ def to_visual_rgb(tensor: Tensor, srf: Tensor | None = None, gamma: float = 2.2)
     if c == 3:
         return tensor.clamp(0.0, 1.0)
     if srf is not None and c == srf.size(1):
+        # Projectem les 31 bandes a RGB lineal amb la matriu SRF i apliquem correcció gamma
+        # (1 / 2.2) perquè la imatge es vegi amb brillantor i contrast naturals a pantalla.
         srf_t = srf.to(device=tensor.device, dtype=torch.float32)
         rgb = torch.einsum("rc,bchw->brhw", srf_t, tensor.float().clamp(0.0, 1.0))
         return rgb.clamp(1e-6, 1.0).pow(1.0 / gamma)
@@ -75,6 +77,8 @@ class ImageSaver(pl.Callback):
             save_image(low.clamp(0, 1), self.output_dir / f"{batch_idx}_low.png")
             save_image(bicubic_upsample(low, like=pred).clamp(0, 1), self.output_dir / f"{batch_idx}_bic.png")
         else:
+            # En SSR guardem tant la vista pseudo-RGB (PNG per inspecció visual) com el cub
+            # multiespectral complet de 31 bandes en float32 (.npy) per a anàlisi quantitativa.
             save_image(to_visual_rgb(pred, self.srf), self.output_dir / f"{batch_idx}_out_rgb.png")
             save_image(to_visual_rgb(high, self.srf), self.output_dir / f"{batch_idx}_ref_rgb.png")
             save_image(

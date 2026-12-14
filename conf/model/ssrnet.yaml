@@ -1,10 +1,11 @@
+# CNN residual per a Superresolució Espectral (RGB -> 31 bandes)
 name: SSRNet
 net:
   _target_: src.models.ssrnet.SSRNet
   in_channels: ${dataset.in_channels}
   out_channels: ${dataset.out_channels}
-  features: 96
-  blocks: 8
-  kernel_size: 3
-  sampling: ${sampling}
-  use_ca: true
+  features: 96        # canals interns dels blocs residuals (lleuger per a 6 GiB VRAM)
+  blocks: 8           # nombre de blocs SpectralResBlock
+  kernel_size: 3      # mida del filtre espacial 3x3
+  sampling: ${sampling}  # 1 = SSR pura (mateixa mida); 2/4/8 = LSSR
+  use_ca: true        # activa Channel Attention per ponderar bandes espectrals

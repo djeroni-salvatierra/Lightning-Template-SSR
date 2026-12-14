@@ -23,6 +23,8 @@ def load_srf(path: str | Path) -> Tensor:
         Tensor ``float32`` de forma ``(3, C)`` amb suma unitària per a cada fila RGB.
     """
     df = pd.read_csv(path, header=None)
+    # Transponem de (31 bandes, 3 canals) a (3 canals RGB, 31 bandes) i normalitzem cada fila
+    # perquè un espectre pla blanc (tot 1.0) produeixi un blanc equilibrat (R=G=B=1.0).
     srf = torch.tensor(df.values, dtype=torch.float32).permute(1, 0)  # (3, C)
     return srf / srf.sum(dim=1, keepdim=True)
 
@@ -45,6 +47,24 @@ class CAVE(Dataset):
     Cada escena sencera (512x512) es guarda en caché a ``<root>/cache/`` per evitar descodificar
     992 PNGs a cada execució, i el retall (``random_crop``) + *augmentation* D4 s'apliquen
     dinàmicament a ``__getitem__``.
+
+    Args:
+        root: carpeta arrel amb les escenes originals (ex. ``complete_ms_data``).
+        split_path: camí al YAML que defineix quines escenes van a ``train``, ``val`` i ``test``.
+        srf_path: camí al CSV amb la matriu SRF (31 x 3) per projectar els cubs a RGB.
+        subset: conjunt a carregar (``"train"``, ``"val"`` o ``"test"``).
+        sampling: factor d'escala espacial (``1`` en SSR pura; ``2``, ``4`` o ``8`` en LSSR).
+        task: ``"ssr"`` (entrada RGB HR -> 31 bandes) o ``"lssr"`` (entrada RGB LR -> 31 bandes HR).
+        patch_size: mida dels pegats quadrats; si és ``None``, retorna l'escena sencera 512x512.
+        random_crop: ``True`` extreu pegats aleatoris (train); ``False`` fa retall central (val).
+        patches_per_scene: quants pegats es mostregen per escena en cada època.
+        augment: si és ``True``, aplica flips H/V i rotacions de 90 graus (D4) a entrada i GT.
+        noise_std: desviació estàndard de soroll gaussià fix afegit a l'entrada (0 = desactivat).
+        noise_seed: llavor aleatòria per al soroll determinista ``noise_std``.
+        train_noise_levels: llista opcional de nivells de soroll aleatoris en train (None = off). 
+        train_noise_scale: escala dels valors de ``train_noise_levels`` (255.0 per nivells 8-bit).
+            Cada valor de la llista es divideix per aquest valor.
+        use_cache: si és ``True``, guarda/llegeix les escenes simulades a ``<root>/cache/``.
     """
 
     CACHE_SUBDIR = "cache"
@@ -69,6 +89,7 @@ class CAVE(Dataset):
     ) -> None:
         super().__init__()
 
+        # Pas 1: Validar tots els arguments abans de llegir cap fitxer del disc.
         if subset not in ("train", "val", "test"):
             raise ValueError(f"subset ha de ser 'train', 'val' o 'test', no {subset!r}")
         if sampling < 1:
@@ -84,6 +105,7 @@ class CAVE(Dataset):
         if train_noise_levels is not None and any(lvl < 0 for lvl in train_noise_levels):
             raise ValueError(f"train_noise_levels ha de ser >= 0, rebut {list(train_noise_levels)}")
 
+        # Pas 2: Desar la configuració, normalitzar els nivells de soroll i carregar la matriu SRF.
         self.root = Path(root)
         self.ratio = sampling
         self.task = task
@@ -103,8 +125,11 @@ class CAVE(Dataset):
 
         self.srf = load_srf(srf_path)  # (3, C)
 
+        # Pas 3: Carregar el subconjunt des de caché (.pt) si existeix; si no, llegir PNGs,
+        # simular les imatges RGB/LR i desar la caché per a futures execucions.
         cache_path = self.root / self.CACHE_SUBDIR / f"{subset}_x{self.ratio}.pt"
         if use_cache and cache_path.is_file():
+            # Primera càrrega ràpida: llegim directament els tensors ja simulats del disc.
             cached = torch.load(cache_path, weights_only=True)
             self.gt, self.rgb, self.low_hs, self.lssr, self.names = (
                 cached["gt"],
@@ -123,6 +148,8 @@ class CAVE(Dataset):
 
             if use_cache:
                 cache_path.parent.mkdir(parents=True, exist_ok=True)
+                # Escriptura atòmica: escrivim en un fitxer temporal i després reanomenem
+                # perquè un tall a mitges no deixi una caché corrupta al disc.
                 tmp_path = cache_path.with_name(f"{cache_path.name}.tmp.{os.getpid()}")
                 torch.save(
                     {"gt": gt, "rgb": pan, "low_hs": lr, "lssr": lssr, "names": names},
@@ -130,7 +157,8 @@ class CAVE(Dataset):
                 )
                 os.replace(tmp_path, cache_path)
 
-        # Seleccionem l'entrada RGB segons la tasca: alta resolució (SSR) o baixa resolució (LSSR).
+        # Pas 4: Seleccionar quina imatge RGB entra al model (SSR = alta res., LSSR = baixa res.)
+        # i aplicar-hi soroll fix si s'ha configurat `noise_std > 0`.
         self.inp = self.rgb if self.task == "ssr" else self.lssr
         if self.noise_std > 0:
             self.inp = self._add_input_noise(self.inp, self.noise_std, self.noise_seed)
@@ -183,10 +211,14 @@ class CAVE(Dataset):
         """Genera el cub GT, la projecció RGB (via SRF) i les versions de baixa resolució."""
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         channels = cubes[0].shape[0]
+        # Ajuntem totes les escenes del subconjunt en un sol tensor (N, 31, 512, 512) per simular
+        # en paral·lel a GPU/CPU amb una sola crida vectoritzada.
         x = torch.tensor(np.stack(cubes, axis=0), dtype=torch.float32, device=device)
         srf = self.srf.to(device)
 
+        # Projecció física del cub hiperespectral (C=31) a imatge RGB (R=3): rgb[r] = sum_c srf[r,c] * x[c].
         pan = torch.einsum("rc,nchw->nrhw", srf, x)
+        # Quantitzem a 8 bits (0..255) per simular un sensor de càmera RGB estàndard.
         pan = (255.0 * pan.clamp(0.0, 1.0)).to(torch.uint8).float() / 255.0
 
         if self.ratio == 1:
@@ -194,12 +226,15 @@ class CAVE(Dataset):
             lr = x
             lssr = pan
         else:
+            # En LSSR (sampling > 1), simulem primer el desenfocament òptic (PSF gaussiana per banda)
+            # i després reduïm la resolució espacial abans de projectar a RGB.
             sigma = 0.5 * self.ratio
             # Assegurem un nucli sempre senar perquè padding=kernel_size//2 preservi la mida exacta.
             kernel_size = 2 * int(round(sigma)) + 1
             padding = kernel_size // 2
             kernel = self._gaussian_kernel(kernel_size, sigma, channels).to(device)
 
+            # groups=channels aplica el mateix filtre 2D a cada una de les 31 bandes per separat.
             lr = F.conv2d(x, kernel, padding=padding, groups=channels)
             lr = F.interpolate(lr, scale_factor=1.0 / self.ratio, mode="bilinear", align_corners=False)
             lssr = torch.einsum("rc,nchw->nrhw", srf, lr)
@@ -211,6 +246,7 @@ class CAVE(Dataset):
 
     @staticmethod
     def _gaussian_kernel(kernel_size: int, sigma: float, channels: int) -> Tensor:
+        """Construeix un filtre gaussià 2D normalitzat replicat per a les ``channels`` bandes."""
         ax = torch.arange(-(kernel_size // 2), kernel_size // 2 + 1, dtype=torch.float32)
         xx, yy = torch.meshgrid(ax, ax, indexing="ij")
         kernel = torch.exp(-(xx**2 + yy**2) / (2.0 * sigma**2))
@@ -219,11 +255,13 @@ class CAVE(Dataset):
 
     @staticmethod
     def _add_input_noise(inp: Tensor, noise_std: float, noise_seed: int) -> Tensor:
+        """Afegeix soroll gaussià determinista a l'entrada (útil per avaluar robustesa en test)."""
         gen = torch.Generator(device="cpu").manual_seed(int(noise_seed))
         noise = torch.randn(inp.shape, generator=gen, dtype=torch.float32)
         return (inp.float() + noise_std * noise).clamp_(0.0, 1.0).to(inp.dtype)
 
     def _augment_input_noise(self, inp: Tensor) -> Tensor:
+        """Afegeix aleatòriament un dels nivells de soroll configurats durant l'entrenament."""
         std = float(self.train_noise_stds[torch.randint(len(self.train_noise_stds), (1,))].item())
         if std == 0.0:
             return inp
@@ -244,9 +282,12 @@ class CAVE(Dataset):
         return high, low
 
     def __len__(self) -> int:
+        # Cada època visita `patches_per_scene` vegades cada escena (amb pegats aleatoris diferents).
         return len(self.names) * self.patches_per_scene
 
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor]:
+        """Retorna una parella ``(cub_gt_31, entrada_rgb_3)`` amb retall i *augmentation* aplicats."""
+        # El mòdul (%) fa que l'índex doni la volta sobre les N escenes del split.
         scene_idx = index % len(self.names)
         high = self.gt[scene_idx]
         low = self.inp[scene_idx]
@@ -255,6 +296,8 @@ class CAVE(Dataset):
         scale = high.size(-1) // low.size(-1)
 
         if self.patch_size is not None:
+            # Treballem en coordenades de l'entrada (`p_lr`) i multipliquem per `scale` a `high`
+            # perquè tots dos pegats quedin alineats píxel a píxel fins i tot quan sampling > 1.
             p_lr = self.patch_size // scale
             _, h_lr, w_lr = low.shape
             if h_lr < p_lr or w_lr < p_lr:
@@ -288,6 +331,22 @@ class CAVEDataModule(pl.LightningDataModule):
     En entrenament extreu ``patches_per_scene`` pegats aleatoris de ``patch_size`` amb
     *augmentation* D4. En validació i test entrega les escenes senceres (512x512) amb
     ``batch_size=1``.
+
+    Args:
+        root: carpeta arrel de les escenes (ex. ``complete_ms_data``).
+        split_path: YAML amb la llista d'escenes de ``train``, ``val`` i ``test``.
+        srf_path: CSV amb la resposta espectral (SRF) del sensor RGB.
+        sampling: factor espacial (``1`` per a SSR pura; ``2/4/8`` per a LSSR).
+        task: ``"ssr"`` (RGB HR -> 31 bandes) o ``"lssr"`` (RGB LR -> 31 bandes HR).
+        patch_size: mida dels pegats en entrenament (``None`` = escena sencera 512x512).
+        val_patch_size: mida dels pegats en validació (``None`` = escenes 512x512 senceres).
+        patches_per_scene: nombre de pegats aleatoris per escena i època en entrenament.
+        augment: activa flips i rotacions D4 en entrenament.
+        batch_size: nombre de pegats per batch en entrenament (i validació si ``val_patch_size`` != None).
+        num_workers: processos de CPU en paral·lel per carregar batches.
+        noise_std: soroll gaussià fix a l'entrada RGB (0.0 = sense soroll).
+        train_noise_levels: nivells de soroll aleatoris opcionals durant l'entrenament.
+        use_cache: si és ``True``, utilitza la caché ``.pt`` a ``<root>/cache/``.
     """
 
     def __init__(
@@ -324,7 +383,9 @@ class CAVEDataModule(pl.LightningDataModule):
         self.use_cache = use_cache
 
     def setup(self, stage: str | None = None) -> None:
+        """Instancia els datasets corresponents a cada fase (``fit``, ``validate`` o ``test``)."""
         if stage in ("fit", None):
+            # Train: pegats aleatoris + augmentation D4 per evitar memoritzar les 20 escenes.
             self.train_set = CAVE(
                 root=self.root,
                 split_path=self.split_path,
@@ -341,6 +402,7 @@ class CAVEDataModule(pl.LightningDataModule):
                 use_cache=self.use_cache,
             )
         if stage in ("fit", "validate", None):
+            # Validation: determinista (sense augmentation ni random_crop) per comparar èpoques.
             self.val_set = CAVE(
                 root=self.root,
                 split_path=self.split_path,
@@ -356,6 +418,7 @@ class CAVEDataModule(pl.LightningDataModule):
                 use_cache=self.use_cache,
             )
         if stage in ("test", None):
+            # Test: sempre les 6 escenes senceres (512x512) sense alteracions aleatòries.
             self.test_set = CAVE(
                 root=self.root,
                 split_path=self.split_path,
@@ -372,6 +435,7 @@ class CAVEDataModule(pl.LightningDataModule):
             )
 
     def train_dataloader(self) -> DataLoader:
+        """DataLoader d'entrenament amb barreja aleatòria i càrrega paral·lela en CPU."""
         train_bs = self.batch_size if self.patch_size is not None else 1
         return DataLoader(
             self.train_set,
@@ -383,6 +447,7 @@ class CAVEDataModule(pl.LightningDataModule):
         )
 
     def val_dataloader(self) -> DataLoader:
+        """DataLoader de validació (``batch_size=1`` quan s'avaluen escenes senceres)."""
         val_bs = self.batch_size if self.val_patch_size is not None else 1
         return DataLoader(
             self.val_set,
@@ -394,6 +459,7 @@ class CAVEDataModule(pl.LightningDataModule):
         )
 
     def test_dataloader(self) -> DataLoader:
+        """DataLoader de test (1 escena 512x512 per pas)."""
         return DataLoader(
             self.test_set,
             batch_size=1,

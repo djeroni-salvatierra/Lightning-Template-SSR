@@ -10,7 +10,10 @@ class ChannelAttention(nn.Module):
     def __init__(self, channels: int, reduction: int = 8) -> None:
         super().__init__()
         hidden = max(channels // reduction, 4)
+        # Resumeix cada mapa d'activacions (H, W) en un únic escalar mitjà per canal.
         self.pool = nn.AdaptiveAvgPool2d(1)
+        # Xarxa coll d'ampolla 1x1 que aprèn quins canals/bandes són més rellevants en cada escena
+        # i els assigna un pes entre 0 i 1 (Sigmoid).
         self.mlp = nn.Sequential(
             nn.Conv2d(channels, hidden, kernel_size=1),
             nn.GELU(),
@@ -19,6 +22,7 @@ class ChannelAttention(nn.Module):
         )
 
     def forward(self, x: Tensor) -> Tensor:
+        """Multiplica cada canal pel seu pes après d'importància espectral."""
         weights = self.mlp(self.pool(x))
         return x * weights
 
@@ -34,11 +38,13 @@ class SpectralResBlock(nn.Module):
         super().__init__()
         padding = kernel_size // 2
         self.conv1 = nn.Conv2d(channels, channels, kernel_size, padding=padding)
+        # GELU és suau a prop de zero i evita que les neurones morin com passa sovint amb ReLU.
         self.act = nn.GELU()
         self.conv2 = nn.Conv2d(channels, channels, kernel_size, padding=padding)
         self.ca = ChannelAttention(channels) if use_ca else nn.Identity()
 
     def forward(self, x: Tensor) -> Tensor:
+        """Calcula ``x + CA(Conv2(GELU(Conv1(x))))`` preservant tant valors positius com negatius."""
         res = self.conv2(self.act(self.conv1(x)))
         res = self.ca(res)
         return x + res
@@ -76,15 +82,21 @@ class SSRNet(nn.Module):
         self.sampling = sampling
 
         padding = kernel_size // 2
-        # Skip espectral global: aprèn la projecció lineal base 3 -> 31 píxel a píxel.
+        # Equivalent espectral del `bic + residu` de SRNet: una convolució 1x1 aprèn la projecció
+        # lineal base 3 -> 31 píxel a píxel, i els blocs residuals només hi afegeixen detalls.
         self.spectral_skip = nn.Conv2d(in_channels, out_channels, kernel_size=1)
+        # Expandeix l'entrada RGB (3 canals) a un espai latent ric de `features` canals (96).
         self.in_proj = nn.Conv2d(in_channels, features, kernel_size, padding=padding)
+        # Cadena de blocs residuals amb atenció de canals per modelar correlació espacial-espectral.
         self.body = nn.Sequential(
             *[SpectralResBlock(features, kernel_size=kernel_size, use_ca=use_ca) for _ in range(blocks)]
         )
+        # Projecta de nou els `features` canals interns cap a les 31 bandes de sortida.
         self.out_proj = nn.Conv2d(features, out_channels, kernel_size, padding=padding)
 
     def forward(self, low: Tensor) -> Tensor:
+        """Transforma ``[B, 3, H/r, W/r]`` en ``[B, 31, H, W]`` sumant el residu al skip lineal."""
+        # En SSR pura (sampling=1) l'entrada ja té mida HxW; en LSSR (sampling>1) la pugem abans.
         x = (
             F.interpolate(low, scale_factor=self.sampling, mode="bicubic", align_corners=False)
             if self.sampling > 1
