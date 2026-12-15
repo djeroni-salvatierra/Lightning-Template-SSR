@@ -103,3 +103,11 @@ El pipeline original RGB 2K continua plenament operatiu:
 - [`docs/guia_codi_difusio_sr3.md`](./docs/guia_codi_difusio_sr3.md) — Guia del model de difusió condicional (`DiffusionExperiment` + `SR3 UNet`, DDPM vs DDIM i benchmark de VRAM).
 - [`docs/calcul_parametres.md`](./docs/calcul_parametres.md) — Càlcul de paràmetres a mà i amb `src/count_params.py`.
 - [`docs/guia_codi_srnet.md`](./docs/guia_codi_srnet.md), [`docs/flux_execucio_srnet.md`](./docs/flux_execucio_srnet.md), [`docs/dubtes_projecte_srnet.md`](./docs/dubtes_projecte_srnet.md) — Documentació del pipeline original RGB (`SRNet` + DIV2K).
+
+---
+
+## 4. Crèdits i referències
+
+- **Plantilla base**: aquest projecte parteix del repositori [`MIA-UIB/Lightning-Template`](https://github.com/MIA-UIB/Lightning-Template) (autor original: `ipereira-uib`), del qual s'ha aprofitat l'arquitectura modular amb PyTorch Lightning i Hydra (`src/base.py`, `src/train.py`, `src/test.py`, `src/models/srnet.py`, `src/data/div2k.py` i `src/callbacks/images.py`).
+- **Extensions implementades en aquest treball**: adaptació del pipeline 2K amb *tiling* (`src/models/tiling.py`, `src/data/prepare_dataset.py`), pipeline complet de Superresolució Espectral (CAVE, `SSRNet`, `SSRLoss`, mètriques espectrals), esquema de difusió condicional DDPM/DDIM (`src/diffusion.py`) i eines d'inspecció (`src/inspect_bands.py`, `src/count_params.py`).
+- **UNet de difusió (SR3)**: [`src/models/sr3_unet.py`](./src/models/sr3_unet.py) és una adaptació fidel de [`Janspiry/Image-Super-Resolution-via-Iterative-Refinement`](https://github.com/Janspiry/Image-Super-Resolution-via-Iterative-Refinement) (*Saharia et al., "Image Super-Resolution via Iterative Refinement", IEEE TPAMI 2022*).
