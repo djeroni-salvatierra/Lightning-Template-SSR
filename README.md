@@ -1,105 +1,105 @@
-# Deep Learning for Super Resolution - Template (Lightning + Hydra)
+# Super Resolution & Spectral Super-Resolution (Lightning + Hydra)
 
-Aquest repositori és un exemple de codi per entrenar i testejar un model de deep learning per a super resolució, fet amb [PyTorch Lightning](https://lightning.ai/docs/pytorch/stable/) i [Hydra](https://hydra.cc/).
+Repositori per entrenar i avaluar models de *deep learning* per a **Superresolució Espectral (SSR / LSSR)** sobre **CAVE** (3 canals RGB $\rightarrow$ 31 bandes `400–700 nm`, tant amb **CNN residual `SSRNet`** com amb **Difusió condicional `SR3 UNet`** amb **DDPM / DDIM**) i **Superresolució espacial RGB** sobre **DIV2K** (**`SRNet`**), implementat amb [PyTorch Lightning](https://lightning.ai/docs/pytorch/stable/) i [Hydra](https://hydra.cc/).
 
-## Configuració de l'entorn virtual
+---
 
-Assegura't que tens instal·lat python3.12 i virtualenv (es pot fer amb qualsevol gestor d'entorns virtuals).
+## Configuració en un ordinador nou (què cal adaptar)
 
-### Instal·lació de Python 3.12
+El codi no conté rutes absolutes del nostre ordinador, però per executar-lo en una altra màquina cal configurar aquests **4 punts**:
 
-1. **Instal·la Python 3.12**: Si no tens Python 3.12, pots instal·lar-lo seguint les instruccions del seu lloc web [Python](https://www.python.org/downloads/).
-2. Assegura't d'afegir el python al teu PATH.
+1. **Entorn virtual i dependències** (Python 3.12 recomanat):
+   ```bash
+   python3.12 -m venv venv
+   source venv/bin/activate          # en Windows: venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+2. **Fitxer `.env` obligatori** (no es puja a Git):
+   ```bash
+   cp .env.example .env
+   ```
+   Edita `.env` amb les teves rutes locals (`LOG_DIR=logs` i `DATA_DIR=/ruta/al/dataset/DIV2K`).
+   > **Important**: encara que només executis experiments amb **CAVE**, Hydra resol `${oc.env:DATA_DIR}` i `${oc.env:LOG_DIR}` dins `conf/config.yaml`, per tant totes dues variables han d'existir al `.env`.
+3. **Ubicació del dataset CAVE (`complete_ms_data/`)**:
+   Per defecte, [`conf/dataset/cave.yaml`](./conf/dataset/cave.yaml) busca la carpeta `complete_ms_data` a l'arrel del repositori (`root: complete_ms_data`). Si la tens en una altra ubicació:
+   - Opció A: crea un enllaç simbòlic `ln -s /ruta/a/complete_ms_data complete_ms_data`
+   - Opció B: passa la ruta per terminal: `dataset.datamodule.root=/ruta/a/complete_ms_data`
+   *(En la primera execució es generarà automàticament una caché `.pt` dins `complete_ms_data/cache/` per accelerar càrregues futures.)*
+4. **Si s'executa en CPU (sense GPU NVIDIA) o en Windows**:
+   - Sense GPU CUDA: afegeix `trainer.precision=32-true` a les comandes (els experiments tenen `precision: 16-mixed` pensat per a GPU).
+   - En Windows (si hi ha errors de *multiprocessing* amb DataLoader): afegeix `dataset.datamodule.num_workers=0`.
 
-### Instal·lació de virtualenv
-```plaintext
-> pip install virtualenv
-```
-### Creació, activació i instal·lació dels requisits de l'entorn virtual
-```plaintext
-> python3.12 -m venv venv
-> source ${RUTA_DE_LENTORN_VIRTUAL}/venv/bin/activate
-> pip install -r requirements.txt
-```
+---
 
-## Dataset
+## 1. Superresolució Espectral sobre CAVE (SSR / LSSR)
 
-Us podeu descarregar les imatges d'alta resolució (HR) del dataset a [DIV2K](https://data.vision.ee.ethz.ch/cvl/DIV2K/) (les de baixa resolució es generen automàticament).
+### A) Baseline CNN residual (`SSRNet`)
+```bash
+# SSR pura (x1: RGB 512x512 -> 31 bandes 512x512)
+python -m src.train +experiment=ssr_cave_cnn nickname=baseline_ssr
 
-El projecte segueix una arquitectura escalable (**Opció D + *tiling***) apta tant per a 50 imatges com per a milers d'imatges 2K:
-1. Col·loca les imatges HR originals (`.png`, `.jpg` o `.jpeg`, de qualsevol resolució) dins `train/`, `validation/` i `test/`.
-2. Executa l'script de preparació per pre-tallar `train/` en sub-imatges de `512x512` (lectura ràpida de disc amb consum de RAM constant) i conservar `validation/` i `test/` en 2K senceres:
-```plaintext
-> python -m src.data.prepare_dataset ${RUTA_ORIGINALS} ${RUTA_PREPARAT}
-```
-*(Opcionalment pots afegir `--symlink-eval` per enllaçar `validation/` i `test/` sense duplicar fitxers.)*
+# Variant de pèrdua (L1 o MSE pura)
+python -m src.train +experiment=ssr_cave_cnn loss=l1 nickname=ssr_l1
+python -m src.train +experiment=ssr_cave_cnn loss=mse nickname=ssr_mse
 
-Durant l'entrenament, [`./src/data/div2k.py`](./src/data/div2k.py) llegeix les sub-imatges sota demanda amb *data augmentation* ($D_4$) i pegats de `128x128`. En validació i test, avalua les imatges 2K senceres mitjançant inferència per rajoles solapades ([`./src/models/tiling.py`](./src/models/tiling.py)) per no superar la VRAM de la GPU sense deixar costures.
-
-```plaintext
-dataset_preparat/
-├── train/                  # sub-imatges 512x512 generades per prepare_dataset
-│   ├── 0001_s000.png
-│   ├── 0001_s001.png
-│   └── ...
-├── validation/             # imatges 2K senceres originals
-│   ├── 0801.png
-│   └── ...
-└── test/                   # imatges 2K senceres originals
-    ├── img1.png
-    └── ...
+# LSSR conjunta espacial + espectral (x2 o x4; requereix task=lssr)
+python -m src.train +experiment=ssr_cave_cnn sampling=2 dataset.datamodule.task=lssr nickname=lssr_x2_baseline
 ```
 
-## Fitxer .env
+### B) Difusió condicional amb UNet d'SR3 (`DiffusionExperiment`: DDPM i DDIM)
+```bash
+# Entrenament SSR pura (x1) amb DDIM per a validació ràpida
+python -m src.train +experiment=diffusion_cave_sr3 nickname=diff_sr3_x1
 
-Les rutes que depenen de cada ordinador no s'escriuen a la comanda: es llegeixen d'un fitxer `.env` a l'arrel del repositori. Copiau la plantilla i posau-hi les vostres rutes:
-
-```plaintext
-> cp .env.example .env
+# Entrenament LSSR (x2, reescalat bicúbic de la condició abans de concatenar)
+python -m src.train +experiment=diffusion_cave_sr3 sampling=2 dataset.datamodule.task=lssr nickname=diff_sr3_x2
 ```
 
-```plaintext
-DATA_DIR=${RUTA_DEL_DATASET}
-LOG_DIR=logs
+### Avaluació en test i inspecció de les 31 bandes
+Substitueix `<RUN_DIR>` per la carpeta generada dins `logs/` (ex. `logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr`):
+
+```bash
+# Avaluació estàndard (genera test_metrics_best.json i test_images/)
+python -m src.test <RUN_DIR>
+
+# En difusió, es pot triar entre DDIM (accelerat) i DDPM (complet) sobre el mateix checkpoint
+python -m src.test <RUN_DIR> lightning.test_sampler=ddim lightning.ddim_steps=50
+python -m src.test <RUN_DIR> lightning.test_sampler=ddpm
+
+# Inspecció visual i quantitativa de totes les 31 bandes (PSNR per banda + corbes espectrals)
+python -m src.inspect_bands <RUN_DIR>
+
+# Recompte detallat de paràmetres des d'hparams.yaml o .hydra/config.yaml
+python -m src.count_params <RUN_DIR>/hparams.yaml
 ```
 
-`DATA_DIR` és la carpeta del dataset i `LOG_DIR` la carpeta on es guarden els pesos i els logs de tensorboard. Les dues són obligatòries. El `.env` no es puja a git.
-
-## Entrenament
-
-Per entrenar heu d'executar la següent comanda en una terminal on tingueu l'entorn virtual activat. Suposant que esteu dintre de la carpeta del repositori.
-```plaintext
-> python -m src.train sampling=2 nickname=${NICKNAME}
-```
-Recordeu que a la carpeta `conf/` hi ha molts de valors que podeu editar, o bé canviar des de la mateixa comanda, per exemple `model.net.blocks=8 optimizer.lr=5e-4 loss=l1`. Si no teniu gpu no cal fer res: el dispositiu es tria automàticament.
-
-Per seguir l'entrenament:
-```plaintext
-> tensorboard --logdir ${LOG_DIR}
+Per seguir les corbes en directe:
+```bash
+tensorboard --logdir logs
 ```
 
-## Testeig
+---
 
-Per executar l'script de test no cal repetir els arguments d'instanciació del model: es llegeixen de la configuració que es va guardar durant l'entrenament.
+## 2. Superresolució RGB sobre DIV2K (`SRNet`)
 
-L'script de test només ens demana la carpeta de l'execució que volem avaluar.
+El pipeline original RGB 2K continua plenament operatiu:
+1. Prepara el dataset (`train/` en sub-imatges `512×512`, `validation/` i `test/` en 2K):
+   ```bash
+   python -m src.data.prepare_dataset /ruta/originals /ruta/preparat --symlink-eval
+   ```
+2. Entrena i avalua:
+   ```bash
+   python -m src.train sampling=2 nickname=srnet_x2
+   python -m src.test logs/DIV2K/x2/YYYY-MM-DD/SRNet/srnet_x2
+   ```
 
-Per defecte es guarden els darrers pesos i els que han assolit la millor loss (la més baixa) en el conjunt de validació.
+---
 
-Utilitzem els pesos del best per obtenir les mètriques que millor funcionen en validació.
-Cada execució es guarda a la següent ruta:
+## 3. Documentació tècnica (`docs/`)
 
-```plaintext
-RUN_DIR="${LOG_DIR}/DIV2K/x2/YYYY-MM-DD/SRNet/${NICKNAME}"
-```
-o bé,
-```plaintext
-RUN_DIR="${LOG_DIR}/DIV2K/x2/YYYY-MM-DD/SRNet/default"
-```
-si no heu introduït cap nickname durant l'entrenament. Els pesos són dins `${RUN_DIR}/checkpoints/`.
-
-Exemple d'execució del testing:
-```plaintext
-> python -m src.test ${RUN_DIR}
-```
-Les imatges resultants es guarden a `${RUN_DIR}/test_images/`. Per avaluar els darrers pesos en lloc dels millors, afegiu `--checkpoint last`.
+- [`docs/guia_codi_ssrnet.md`](./docs/guia_codi_ssrnet.md) — Guia completa del pipeline SSR/LSSR (`SSRNet`, `CAVE`, `SSRLoss`, mètriques i precisió `16-mixed`).
+- [`docs/esbos_ssrnet.md`](./docs/esbos_ssrnet.md) — Esquemes visuals (Mermaid i ASCII) de `SSRNet`, `SpectralResBlock` i `ChannelAttention`.
+- [`docs/conclusions_baseline_ssr.md`](./docs/conclusions_baseline_ssr.md) — Anàlisi de resultats i diagnòstic banda a banda (`400–700 nm`) del baseline `SSRNet`.
+- [`docs/guia_codi_difusio_sr3.md`](./docs/guia_codi_difusio_sr3.md) — Guia del model de difusió condicional (`DiffusionExperiment` + `SR3 UNet`, DDPM vs DDIM i benchmark de VRAM).
+- [`docs/calcul_parametres.md`](./docs/calcul_parametres.md) — Càlcul de paràmetres a mà i amb `src/count_params.py`.
+- [`docs/guia_codi_srnet.md`](./docs/guia_codi_srnet.md), [`docs/flux_execucio_srnet.md`](./docs/flux_execucio_srnet.md), [`docs/dubtes_projecte_srnet.md`](./docs/dubtes_projecte_srnet.md) — Documentació del pipeline original RGB (`SRNet` + DIV2K).

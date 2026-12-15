@@ -34,7 +34,7 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
     metrics = instantiate(cfg.metrics) if cfg.get("metrics") else None
     srf = load_srf(cfg.dataset.srf_path) if cfg.dataset.get("srf_path") else None
 
-    experiment = Experiment(
+    common_kwargs = dict(
         net=instantiate(cfg.model.net),
         loss=instantiate(cfg.loss),
         optimizer=instantiate(cfg.optimizer),
@@ -42,6 +42,12 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         tile_size=cfg.get("tile_size", 512),
         tile_overlap=cfg.get("tile_overlap", None),
         metrics=metrics,
+    )
+    # Si la configuració guardada empra un LightningModule propi (ex. DiffusionExperiment), el carrega.
+    experiment = (
+        instantiate(cfg.lightning, **common_kwargs)
+        if cfg.get("lightning")
+        else Experiment(**common_kwargs)
     )
     trainer = instantiate(
         cfg.trainer,

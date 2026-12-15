@@ -1,0 +1,49 @@
+# @package _global_
+# Entrenament de difusió condicional (SR3 UNet + DDPM/DDIM) sobre CAVE:
+#   SSR pura (x1): python -m src.train +experiment=diffusion_cave_sr3 nickname=diff_sr3_x1
+#   LSSR (x2):     python -m src.train +experiment=diffusion_cave_sr3 sampling=2 dataset.datamodule.task=lssr nickname=diff_sr3_x2
+defaults:
+  - override /model: sr3_unet
+  - override /dataset: cave
+  - override /loss: l1
+  - override /optimizer: adamw
+
+sampling: 1
+nickname: diffusion_sr3
+tile_size: 512
+tile_overlap: 32
+
+# Esquema de difusió (LightningModule dedicat amb DDPM i DDIM)
+lightning:
+  _target_: src.diffusion.DiffusionExperiment
+  timesteps: 1000
+  beta_schedule: cosine
+  val_sampler: ddim       # DDIM en validació per velocitat (canviable a ddpm per terminal)
+  test_sampler: ddim      # en test es pot triar lightning.test_sampler=ddpm o ddim
+  ddim_steps: 50
+  ddim_eta: 0.0
+  clip_denoised: true
+  sample_seed: 42
+  unet_divisor: 16
+
+dataset:
+  datamodule:
+    batch_size: 4         # conservador per a la RTX 3060 (6 GiB VRAM)
+
+optimizer:
+  lr: 1.0e-4              # taxa estàndard estable per a UNets de difusió
+
+metrics:
+  _target_: src.metrics.ssr.build_ssr_metrics
+  ratio: ${sampling}
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  _partial_: true
+  T_max: ${trainer.max_epochs}
+  eta_min: 1.0e-6
+
+trainer:
+  max_epochs: 200
+  precision: 16-mixed
+  check_val_every_n_epoch: 10  # el mostreig DDIM en 6 escenes 512x512 és lent; validem cada 10 èpoques

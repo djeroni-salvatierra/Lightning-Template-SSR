@@ -13,22 +13,22 @@ S'ha afegit la comanda [`src/count_params.py`](../src/count_params.py), a la qua
 
 ```bash
 # A partir de hparams.yaml
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.count_params \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr/hparams.yaml
+python -m src.count_params \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr/hparams.yaml
 
 # A partir de .hydra/config.yaml
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.count_params \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr/.hydra/config.yaml
+python -m src.count_params \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr/.hydra/config.yaml
 
 # O directament la carpeta de l'execució
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.count_params \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr
+python -m src.count_params \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr
 ```
 
 També accepta sobrescriptures opcionals al final per provar com canviarien els pesos amb altres hiperparàmetres:
 ```bash
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.count_params \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr/hparams.yaml \
+python -m src.count_params \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr/hparams.yaml \
   model.net.features=128 model.net.blocks=12
 ```
 

@@ -39,7 +39,7 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
     scheduler = instantiate(cfg.scheduler) if cfg.get("scheduler") else None
     srf = load_srf(cfg.dataset.srf_path) if cfg.dataset.get("srf_path") else None
 
-    experiment = Experiment(
+    common_kwargs = dict(
         net=instantiate(cfg.model.net),
         loss=instantiate(cfg.loss),
         optimizer=instantiate(cfg.optimizer),
@@ -48,6 +48,12 @@ def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
         tile_overlap=cfg.get("tile_overlap", None),
         metrics=metrics,
         scheduler=scheduler,
+    )
+    # Si el YAML defineix `lightning:` (ex. DiffusionExperiment), l'instancia; si no, usa Experiment.
+    experiment = (
+        instantiate(cfg.lightning, **common_kwargs)
+        if cfg.get("lightning")
+        else Experiment(**common_kwargs)
     )
 
     logger = TensorBoardLogger(save_dir=run_dir, name="", version="")

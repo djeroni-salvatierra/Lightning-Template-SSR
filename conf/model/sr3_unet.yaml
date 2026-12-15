@@ -1,0 +1,17 @@
+# UNet d'SR3 (Janspiry) amb injecció temporal per a difusió condicional.
+# in_channel = out_channels (x_t) + in_channels (condició reescalada):
+#   - CAVE SSR/LSSR: 31 + 3 = 34
+#   - DIV2K RGB SR:   3 + 3 = 6
+name: SR3UNet
+net:
+  _target_: src.models.sr3_unet.UNet
+  in_channel: 34
+  out_channel: ${dataset.out_channels}
+  inner_channel: 32
+  norm_groups: 16
+  channel_mults: [1, 2, 4, 8]
+  attn_res: [16]
+  res_blocks: 2
+  dropout: 0.0
+  with_noise_level_emb: true
+  image_size: 128

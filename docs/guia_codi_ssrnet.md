@@ -188,25 +188,25 @@ $$\mathcal{L} = w_{\text{charb}}\,\mathcal{L}_{\text{Charbonnier}} + w_{\text{sa
 
 ```bash
 # 1) Entrenar el baseline SSR pura (x1) sobre CAVE
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.train \
+python -m src.train \
   +experiment=ssr_cave_cnn nickname=baseline_ssr
 
 # 2) Entrenar LSSR conjunta espacial + espectral (ex. x2 o x4)
 # Important: activar task=lssr quan sampling >= 2!
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.train \
+python -m src.train \
   +experiment=ssr_cave_cnn sampling=2 dataset.datamodule.task=lssr nickname=lssr_x2_baseline
 
 # 3) Avaluar en test (genera test_metrics_best.json + test_images/)
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.test \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr
+python -m src.test \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr
 
 # 4) Inspeccionar totes les 31 bandes, PSNR per longitud d'ona i corbes espectrals
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.inspect_bands \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr
+python -m src.inspect_bands \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr
 
 # 5) Comptar paràmetres des de hparams.yaml o .hydra/config.yaml
-/home/diego/MIA/TAMI-template/venv/bin/python -m src.count_params \
-  logs/CAVE/x1/2026-12-04/SSRNet/baseline_ssr/hparams.yaml
+python -m src.count_params \
+  logs/CAVE/x1/YYYY-MM-DD/SSRNet/baseline_ssr/hparams.yaml
 ```
 
 ### Com fer proves i estendre el projecte sense trencar res
