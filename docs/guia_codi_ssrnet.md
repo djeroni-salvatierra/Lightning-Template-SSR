@@ -102,6 +102,7 @@ El dataset CAVE té 32 escenes de `512 × 512 × 31` bandes (`400–700 nm`, cad
    - En **LSSR** (`sampling > 1`, `task="lssr"`): s'aplica primer un **desenfocament òptic gaussià** per banda (`sigma = 0.5 * sampling`, nucli senar amb `groups=31`), es redueix `scale_factor = 1 / sampling` (bilinear) i després es projecta a RGB (`lssr`) i es quantitza a 8 bits.
 
 ### Caché atòmica, retalls alineats i *augmentation* $D_4$
+- **Validació d'arguments**: `CAVE.__init__` valida que `task="ssr"` només s'usi amb `sampling=1`; per a `sampling >= 2` exigeix `dataset.datamodule.task=lssr` amb un missatge d'error explícit.
 - **Caché `.pt`**: cada split i escala es desa una sola vegada a `complete_ms_data/cache/{subset}_x{sampling}.pt` mitjançant escriptura atòmica (fitxer temporal + `os.replace`) perquè les execucions següents arrenquin en mil·lisegons sense descodificar 992 PNGs cada vegada.
 - **Retalls alineats (`__getitem__`)**: en `train` (`patch_size=128`, `patches_per_scene=32`), calcula la finestra en coordenades de l'entrada (`p_lr = patch_size // scale`) i multiplica per `scale` al cub `high` perquè fins i tot en LSSR entrada i referència quedin alineades píxel a píxel.
 - **Simetries $D_4$ (`augment=True`)**: flips H/V i transposició aplicats conjuntament a `(high, low)`. En `val` i `test`, es lliuren sempre les **escenes senceres `512 × 512`** (`batch_size=1`).
@@ -163,7 +164,7 @@ $$\mathcal{L} = w_{\text{charb}}\,\mathcal{L}_{\text{Charbonnier}} + w_{\text{sa
 
 ### `Experiment` (`src/base.py`) i inferència per rajoles (`src/models/tiling.py`)
 - En validació i test, `Experiment.predict_eval` passa per `tiled_forward(self.net, low, scale, tile_size, tile_overlap)`.
-- Amb escenes CAVE de `512 × 512` i `tile_size=512`, tota la imatge cap en **1 sola rajola** (`tiled_forward` executa `self.net(low)` directament sense partir). Si mai avalues imatges més grans (ex. 2K), el *tiling* s'activa tot sol amb el marge automàtic calculat segons el camp receptiu.
+- Amb escenes CAVE de `512 × 512` i `tile_size=512`, tota la imatge cap en **1 sola rajola** (`tiled_forward` executa `self.net(low)` directament sense partir). Si mai avalues imatges més grans o baixes `tile_size`, el *tiling* s'activa tot sol amb el marge automàtic calculat segons el camp receptiu i suporta `C_out != C_in` (`3 → 31`).
 - En càlcul de mètriques es fa sempre `pred.clamp(0, 1)` sobre tensors `.float()`.
 
 ### `ImageLogger` i `ImageSaver` (`src/callbacks/images.py`)

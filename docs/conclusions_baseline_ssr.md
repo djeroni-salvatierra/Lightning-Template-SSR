@@ -87,7 +87,9 @@ El **camp receptiu espacial local** és de radi 18 px, és a dir, una finestra d
 
 Tot i que cada bloc té `ChannelAttention` (`AdaptiveAvgPool2d(1)`), aquesta capa només aplica un **factor d'escala escalar per canal** comú a tota la imatge, però **no aporta context espacial multiescala**. Com a conseqüència:
 - Un píxel al centre de l'esponja vermella de `sponges` (que mesura `~180 × 180 px`) només veu un quadrat de `37 × 37 px` de vermell completament uniforme.
-- La xarxa no pot veure la silueta de l'objecte, la textura global ni la carta ColorChecker veïna per distingir materials semblants (com poma real vs poma de plàstic, o esponja sintètica vs pigment natural) i predir correctament `660–700 nm`.
+- La xarxa no pot estimar l'**il·luminant global** de l'escena (constància del color) ni reconèixer textures/materials amplis per resoldre l'ambigüitat espectral a `660–700 nm`.
+
+> **Matís important (*context físic legítim* vs. *dreceres espúries*)**: ampliar el camp receptiu té una doble cara en un dataset petit com CAVE (20 escenes). D'una banda, aporta informació físicament legítima (il·luminació global i *priors* de materials reals); de l'altra, comporta el risc que el model memoritzi pistes de laboratori (com la carta ColorChecker o siluetes concretes). Per això, qualsevol arquitectura global (U-Net o Transformer) s'ha de validar tenint present aquest compromís.
 
 ---
 
@@ -106,3 +108,25 @@ A partir d'aquestes evidències, les passes més productives per millorar el mod
    - Provar una ponderació per banda a la funció de pèrdua (més pes als extrems `400–420 nm` i `660–700 nm`, o incorporar un terme `MRAE` suau) i verificar amb [`src/inspect_bands.py`](../src/inspect_bands.py) si puja el PSNR a `680–700 nm` sense degradar la zona `450–620 nm`.
 4. **Extensió a LSSR (superresolució espacial + espectral)**:
    - Un cop fixada la millor arquitectura en SSR pura (`sampling=1`), avaluar `sampling=2` i `sampling=4` (`dataset.datamodule.task=lssr`) aprofitant que tant `CAVEDataModule` com `SSRNet` ja hi estan preparats.
+
+---
+
+## 7. Comparativa amb els experiments posteriors (`L1`, `MSE`, `LSSR ×2` i `SR3UNet`)
+
+Resultats oficials de test (`best.ckpt`) dels entrenaments executats posteriorment sobre les mateixes 6 escenes de test de CAVE:
+
+| Experiment | Model | Escala | Loss / Sampler | PSNR (dB) $\uparrow$ | SSIM $\uparrow$ | SAM (°) $\downarrow$ | ERGAS $\downarrow$ | MRAE $\downarrow$ |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| `baseline_ssr` | `SSRNet` (1,38 M) | `×1` | `SSRLoss` (Charb+SAM+SRF) | 38,37 | 0,9612 | **9,91** | 21,80 | 0,1963 |
+| **`ssr_l1`** | `SSRNet` (1,38 M) | `×1` | `L1Loss` pura | **38,73** | **0,9619** | 10,42 | **21,10** | **0,1894** |
+| `ssr_mse` | `SSRNet` (1,38 M) | `×1` | `MSELoss` pura | 37,67 | 0,9516 | 12,26 | 21,69 | 0,2650 |
+| `lssr_x2_baseline` | `SSRNet` (1,38 M) | `×2` | `SSRLoss` (`task=lssr`) | 36,51 | 0,9519 | 10,14 | 11,84 | 0,2280 |
+| `diff_sr3_x1` | `SR3UNet` (15,2 M) | `×1` | Difusió `L1` (DDIM-50) | 6,23 | 0,0076 | 44,89 | 768,73 | 29,34 |
+| `diff_sr3_x2` | `SR3UNet` (15,2 M) | `×2` | Difusió `L1` (DDIM-50) | 6,10 | 0,0062 | 45,14 | 389,95 | 30,19 |
+
+### Lectures clau d'aquesta taula
+- **`L1Loss` vs `SSRLoss` vs `MSELoss` (en `SSRNet ×1`)**:
+  - **`L1Loss` pura (`38,73 dB`)** supera `baseline_ssr` (`38,37 dB`) en PSNR (`+0,36 dB`), SSIM, ERGAS i MRAE, a canvi d'un SAM lleugerament pitjor (`10,42°` vs `9,91°`). Confirma que `SAMLoss` efectivament millora l'angle espectral, però pot sacrificar una mica de PSNR.
+  - **`MSELoss` pura (`37,67 dB`, `SAM 12,26°`)** queda clarament per sota tant de `L1` com d'`SSRLoss` en totes les mètriques: penalitzar errors quadràtics suavitza massa els detalls i distorsiona els espectres en zones fosques (`MRAE = 0,2650`).
+- **LSSR `×2` (`lssr_x2_baseline`)**: baixar la resolució espacial d'entrada a `256×256` només fa perdre **`-1,86 dB`** respecte a `×1` (`36,51 dB`) i manté un SAM gairebé idèntic (`10,14°` vs `9,91°`), demostrant que `SSRNet` generalitza bé a la tasca conjunta espacial+espectral. *(L'ERGAS baixa a `11,84` pel factor $100 / r$ amb $r=2$.)*
+- **Diagnòstic de difusió (`diff_sr3_x1` i `diff_sr3_x2`)**: tot i que `loss/train` baixa bé (`0,76 → 0,114`) i en 1 pas des de `q_sample` el model recupera `25–42 dB`, en mostreig invers des de soroll pur (`t=999 → 0`) la combinació de `beta_schedule="cosine"` ($\sqrt{\bar{\alpha}_{999}} = 5\times 10^{-5}$) amb `eps`-prediction explota en dividir per $\sqrt{\bar{\alpha}_{999}}$, deixa la sortida enganxada al gris mitjà (`mean ≈ 0,48`), i queda com a línia clara de millora futura (p. ex. `v`-prediction o ajust de l'esquema de mostreig DDIM).

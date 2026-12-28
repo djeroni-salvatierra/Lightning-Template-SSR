@@ -184,11 +184,11 @@ python -m src.train +experiment=diffusion_cave_sr3 \
   model.net.channel_mults='[1,2,4,8,8]' model.net.res_blocks=3 \
   model.net.attn_res='[8]' model.net.norm_groups=32 nickname=diff_sr3_32m
 
-# 4) Avaluar en test amb DDIM (50 passos, ràpid)
+# 4) Avaluar en test amb DDIM (50 passos, ràpid -> desa test_metrics_best_ddim50.json)
 python -m src.test logs/CAVE/x1/YYYY-MM-DD/SR3UNet/diff_sr3_x1 \
   lightning.test_sampler=ddim lightning.ddim_steps=50
 
-# 5) Avaluar el mateix checkpoint amb DDPM complet (1000 passos)
+# 5) Avaluar el mateix checkpoint amb DDPM complet (1000 passos -> desa test_metrics_best_ddpm.json)
 python -m src.test logs/CAVE/x1/YYYY-MM-DD/SR3UNet/diff_sr3_x1 \
   lightning.test_sampler=ddpm
 
@@ -198,6 +198,8 @@ python -m src.count_params logs/CAVE/x1/YYYY-MM-DD/SR3UNet/diff_sr3_x1/hparams.y
 
 # 7) (Opcional) Executar el mateix esquema de difusió sobre DIV2K RGB (6 -> 3)
 python -m src.train +experiment=diffusion_cave_sr3 \
-  dataset=div2k sampling=4 model.net.in_channel=6 model.net.out_channel=3 \
+  dataset=div2k sampling=4 model.net.in_channel=6 \
   metrics=null nickname=diff_div2k_x4
 ```
+
+*(Nota: [`src/test.py`](../src/test.py) valida els overrides en mode *struct*, imprimeix el sampler actiu abans de començar i diferencia el nom del fitxer `test_metrics_<checkpoint>_<sampler>.json` per no sobreescriure DDIM amb DDPM. Per al desglossament exacte de paràmetres d'`SR3UNet`, vegeu [`calcul_parametres.md`](./calcul_parametres.md).)*

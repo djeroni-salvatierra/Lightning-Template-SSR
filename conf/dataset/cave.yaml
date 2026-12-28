@@ -2,7 +2,8 @@
 name: CAVE
 in_channels: 3
 out_channels: 31
-srf_path: conf/assets/cave_spectral_response.csv
+srf_path: conf/assets/cave_spectral_response.csv # matriu de resposta espectral Nikon D700
+# Sensibilitat de cadascun dels 3 filtres (R, G, B) a cadascuna de les 31 longituds d'onaa
 datamodule:
   _target_: src.data.cave_dataset.CAVEDataModule
   root: complete_ms_data
