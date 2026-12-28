@@ -96,6 +96,11 @@ class CAVE(Dataset):
             raise ValueError(f"sampling ha de ser >= 1, no {sampling}")
         if task not in ("ssr", "lssr"):
             raise ValueError(f"task ha de ser 'ssr' o 'lssr', no {task!r}")
+        if task == "ssr" and sampling != 1:
+            raise ValueError(
+                f"Amb task='ssr' cal sampling=1 (rebut sampling={sampling}); "
+                "per a superresolució espacial+espectral usa dataset.datamodule.task=lssr."
+            )
         if patch_size is not None and (patch_size <= 0 or patch_size % sampling != 0):
             raise ValueError(f"patch_size ({patch_size}) ha de ser positiu i múltiple de sampling={sampling}")
         if patches_per_scene < 1:

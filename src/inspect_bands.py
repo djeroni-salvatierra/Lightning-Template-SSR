@@ -397,8 +397,8 @@ def parse_points(point_strs: list[str] | None, height: int, width: int) -> list[
 def load_run_and_test_data(
     run_dir: Path,
     scene_filter: str | None = None,
-) -> tuple[list[SceneReport], torch.Tensor | None]:
-    """Carrega configuracio Hydra, GT de test i prediccions ``{idx}_out.npy`` clampades."""
+) -> tuple[list[SceneReport], torch.Tensor | None, str]:
+    """Carrega configuracio Hydra, GT de test, prediccions ``{idx}_out.npy`` i nom del model."""
     cfg_path = run_dir / ".hydra" / "config.yaml"
     if not cfg_path.is_file():
         raise FileNotFoundError(
@@ -407,6 +407,7 @@ def load_run_and_test_data(
 
     load_dotenv()
     cfg = OmegaConf.load(cfg_path)
+    model_name = str(cfg.model.get("name", "Model")) if "model" in cfg else "Model"
 
     dm = instantiate(cfg.dataset.datamodule)
     dm.setup("test")
@@ -475,7 +476,7 @@ def load_run_and_test_data(
             )
         )
 
-    return reports, srf
+    return reports, srf, model_name
 
 
 def render_psnr_per_band_chart(reports: list[SceneReport], out_path: Path) -> None:
@@ -599,6 +600,7 @@ def render_key_bands(
     out_path: Path,
     error_scale: float,
     auto_contrast: bool,
+    model_name: str = "Model",
 ) -> None:
     """Genera una comparativa Ref | Pred | Error per a les 6 bandes clau (420..700 nm)."""
     panel_sz = 240
@@ -636,7 +638,7 @@ def render_key_bands(
 
     col_titles = [
         "Referencia (GT)",
-        "Prediccio (SSRNet)",
+        f"Prediccio ({model_name})",
         f"Error absolut x{error_scale:g}",
     ]
     col_xs = [margin + left_w + c * (panel_sz + gap_x) for c in range(3)]
@@ -1209,7 +1211,7 @@ def main() -> None:
     out_dir = args.out_dir if args.out_dir is not None else args.run_dir / "band_inspection"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    reports, srf = load_run_and_test_data(args.run_dir, scene_filter=args.scene)
+    reports, srf, model_name = load_run_and_test_data(args.run_dir, scene_filter=args.scene)
     auto_contrast = not args.no_auto_contrast
 
     save_tabular_outputs(reports, args.run_dir, out_dir, args.error_scale)
@@ -1217,7 +1219,13 @@ def main() -> None:
 
     for rep in reports:
         prefix = f"{rep.idx}_{rep.name}"
-        render_key_bands(rep, out_dir / f"{prefix}_key_bands.png", args.error_scale, auto_contrast)
+        render_key_bands(
+            rep,
+            out_dir / f"{prefix}_key_bands.png",
+            args.error_scale,
+            auto_contrast,
+            model_name=model_name,
+        )
         render_all_31_bands(rep, out_dir / f"{prefix}_all_31_bands.png", args.error_scale, auto_contrast)
 
         _, h, w = rep.gt.shape

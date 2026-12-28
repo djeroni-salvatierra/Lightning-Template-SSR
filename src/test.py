@@ -55,16 +55,29 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         enable_checkpointing=False,
         callbacks=[ImageSaver(run_dir / "test_images", srf=srf)],
     )
+    # Informem del sampler actiu en models de difusió per evitar dubtes entre DDIM i DDPM.
+    sampler_tag: str | None = None
+    if hasattr(experiment, "test_sampler"):
+        if experiment.test_sampler == "ddim":
+            sampler_tag = f"ddim{experiment.ddim_steps}"
+            print(f"Sampler de test actiu: DDIM ({experiment.ddim_steps} passos, eta={experiment.ddim_eta})")
+        else:
+            sampler_tag = experiment.test_sampler
+            print(f"Sampler de test actiu: DDPM ({experiment.timesteps} passos)")
+
     ckpt_path = run_dir / "checkpoints" / f"{checkpoint}.ckpt"
     results = trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
 
-    # Desem les mètriques a disc diferenciant per checkpoint (best/last) per no sobreescriure-les.
-    metrics_path = run_dir / f"test_metrics_{checkpoint}.json"
-    payload = {
+    # Desem les mètriques a disc diferenciant per checkpoint (i per sampler en difusió) per no sobreescriure-les.
+    suffix = f"{checkpoint}_{sampler_tag}" if sampler_tag else checkpoint
+    metrics_path = run_dir / f"test_metrics_{suffix}.json"
+    payload: dict[str, object] = {
         "checkpoint": checkpoint,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "metrics": results[0] if len(results) == 1 else results,
     }
+    if sampler_tag is not None:
+        payload["sampler"] = sampler_tag
     metrics_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Mètriques de test guardades a {metrics_path}")
     return results
@@ -85,7 +98,12 @@ def main() -> None:
     load_dotenv()  # la configuració guardada fa referència a DATA_DIR
 
     cfg = OmegaConf.load(args.run_dir / ".hydra" / "config.yaml")
-    cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(args.overrides))
+    if args.overrides:
+        # Mode struct: impedeix que una clau mal escrita (ex. `test_sampler=ddpm` sense
+        # el prefix `lightning.`) passi desapercebuda i executi el valor anterior en silenci.
+        OmegaConf.set_struct(cfg, True)
+        cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(args.overrides))
+        OmegaConf.set_struct(cfg, False)
     test(cfg, args.run_dir, args.checkpoint)
 
 

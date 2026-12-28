@@ -83,10 +83,10 @@ def tiled_forward(
     """Executa ``net(low)`` dividint la imatge en rajoles solapades si supera ``tile_size``.
 
     Args:
-        net: model de superresolució que transforma ``(B, C, H_lr, W_lr)`` en
-            ``(B, C, H_lr * scale, W_lr * scale)``.
-        low: tensor d'entrada de baixa resolució amb forma ``(B, C, H_lr, W_lr)``.
-        scale: factor d'augment espacial entre baixa i alta resolució (p. ex. 2, 4 o 8).
+        net: model de superresolució que transforma ``(B, C_in, H_lr, W_lr)`` en
+            ``(B, C_out, H_lr * scale, W_lr * scale)``.
+        low: tensor d'entrada de baixa resolució amb forma ``(B, C_in, H_lr, W_lr)``.
+        scale: factor d'augment espacial entre baixa i alta resolució (p. ex. 1, 2, 4 o 8).
         tile_size: mida màxima (en píxels d'alta resolució) de cada rajola útil. Si és ``None``
             o la imatge sencera hi cap, executa ``net(low)`` directament.
         tile_overlap: marge de context afegit a cada costat de la rajola (en píxels d'alta
@@ -94,7 +94,7 @@ def tiled_forward(
             ``net`` (``kernel_size``, ``blocks``, ``dilation`` i ``scale``).
 
     Returns:
-        Tensor d'alta resolució de mida ``(B, C, H_lr * scale, W_lr * scale)``.
+        Tensor d'alta resolució de mida ``(B, C_out, H_lr * scale, W_lr * scale)``.
     """
     if scale <= 0:
         raise ValueError(f"El factor scale ha de ser positiu, no {scale}")
@@ -107,7 +107,7 @@ def tiled_forward(
     if overlap < 0 or overlap % scale != 0:
         raise ValueError(f"tile_overlap ({overlap}) ha de ser >= 0 i múltiple de scale={scale}")
 
-    b, c, h_lr, w_lr = low.shape
+    b, _, h_lr, w_lr = low.shape
     h_hr, w_hr = h_lr * scale, w_lr * scale
 
     # Camí ràpid: si tota la imatge cap dins una única rajola, no cal dividir-la.
@@ -117,9 +117,9 @@ def tiled_forward(
     tile_lr = tile_size // scale
     pad_lr = overlap // scale
 
-    # Reservem la sortida en el dtype de `low` (float32) perquè mantingui precisió completa encara
-    # que dins `net(...)` s'executi autocast en float16 (`precision: 16-mixed`).
-    output = torch.empty((b, c, h_hr, w_hr), device=low.device, dtype=low.dtype)
+    # Reservem `output` a partir del nombre de canals reals de la primera rajola (suporta C_out != C_in,
+    # p. ex. SSRNet 3 -> 31), mantenint el dtype de `low` (float32) encara que `net` usi 16-mixed.
+    output: Tensor | None = None
 
     for y0_lr in range(0, h_lr, tile_lr):
         y1_lr = min(y0_lr + tile_lr, h_lr)
@@ -133,6 +133,10 @@ def tiled_forward(
             ix1 = min(x1_lr + pad_lr, w_lr)
 
             tile_out = net(low[:, :, iy0:iy1, ix0:ix1])
+            if output is None:
+                output = torch.empty(
+                    (b, tile_out.size(1), h_hr, w_hr), device=low.device, dtype=low.dtype
+                )
 
             # Descartem el marge de context (que pot tenir efectes de vora) i copiem només
             # la regió interior corresponent a [y0_lr:y1_lr, x0_lr:x1_lr].
@@ -145,4 +149,5 @@ def tiled_forward(
                 tile_out[:, :, cy0:cy1, cx0:cx1].to(output.dtype)
             )
 
+    assert output is not None
     return output

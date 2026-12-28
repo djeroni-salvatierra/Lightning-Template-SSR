@@ -1,5 +1,7 @@
 name: DIV2K
 channels: 3
+in_channels: 3
+out_channels: 3
 datamodule:
   _target_: src.data.div2k.DIV2KDataModule
   path: ${data_dir}

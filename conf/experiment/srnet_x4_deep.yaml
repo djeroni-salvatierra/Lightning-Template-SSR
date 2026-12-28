@@ -1,6 +1,6 @@
 # @package _global_
 # Un experiment és una combinació de valors amb nom:
-#   python src/train.py +experiment=srnet_x4_deep
+#   python -m src.train +experiment=srnet_x4_deep
 sampling: 4
 nickname: deep
 
