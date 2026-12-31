@@ -397,6 +397,7 @@ def parse_points(point_strs: list[str] | None, height: int, width: int) -> list[
 def load_run_and_test_data(
     run_dir: Path,
     scene_filter: str | None = None,
+    images_dir_name: str = "test_images",
 ) -> tuple[list[SceneReport], torch.Tensor | None, str]:
     """Carrega configuracio Hydra, GT de test, prediccions ``{idx}_out.npy`` i nom del model."""
     cfg_path = run_dir / ".hydra" / "config.yaml"
@@ -443,7 +444,9 @@ def load_run_and_test_data(
                     f"Cap escena de test coincideix amb {scene_filter!r}. Disponibles: {names}"
                 )
 
-    test_images_dir = run_dir / "test_images"
+    test_images_dir = Path(images_dir_name)
+    if not test_images_dir.is_absolute():
+        test_images_dir = run_dir / test_images_dir
     reports: list[SceneReport] = []
     for idx in selected_indices:
         pred_path = test_images_dir / f"{idx}_out.npy"
@@ -1167,6 +1170,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("run_dir", type=Path, help="carpeta de l'execucio amb .hydra/ i test_images/")
     parser.add_argument(
+        "--images-dir",
+        type=str,
+        default="test_images",
+        help="subcarpeta d'imatges/cubs de test dins run_dir (ex. test_images_ddim50_linear)",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=None,
@@ -1211,7 +1220,9 @@ def main() -> None:
     out_dir = args.out_dir if args.out_dir is not None else args.run_dir / "band_inspection"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    reports, srf, model_name = load_run_and_test_data(args.run_dir, scene_filter=args.scene)
+    reports, srf, model_name = load_run_and_test_data(
+        args.run_dir, scene_filter=args.scene, images_dir_name=args.images_dir
+    )
     auto_contrast = not args.no_auto_contrast
 
     save_tabular_outputs(reports, args.run_dir, out_dir, args.error_scale)

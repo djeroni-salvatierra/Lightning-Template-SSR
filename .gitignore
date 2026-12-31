@@ -11,6 +11,7 @@ venv/
 logs/
 outputs/
 multirun/
+comparisons/
 *.ckpt
 
 # Datasets locals

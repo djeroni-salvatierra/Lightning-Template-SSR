@@ -13,7 +13,8 @@ Esquema general (estil SR3):
     mida de ``high`` si ``sampling > 1`` i es concatena pel canal amb ``x_t``:
     ``net_in = cat([x_t, cond], dim=1)``.
   - **Entrenament**: es mostreja un pas ``t ~ Uniform(0, T-1)``, es genera ``x_t`` afegint soroll
-    gaussià ``eps`` i la xarxa aprèn a predir ``eps`` (``loss(eps_pred, eps)``).
+    gaussià ``eps`` i la xarxa aprèn a predir ``eps``, ``v`` (velocitat) o ``x0`` (imatge neta)
+    segons ``prediction_type``.
   - **Validació / Test**: es reconstrueix ``pred`` partint de soroll pur ``N(0, I)`` mitjançant
     el procés invers **DDPM** (tots els ``T`` passos) o **DDIM** (subconjunt accelerat de passos).
 """
@@ -84,6 +85,9 @@ class DiffusionExperiment(pl.LightningModule):
         beta_schedule: tipus de calendari de soroll (``"linear"`` o ``"cosine"``).
         beta_start: valor inicial de ``beta`` per a ``schedule="linear"``.
         beta_end: valor final de ``beta`` per a ``schedule="linear"``.
+        prediction_type: objectiu de predicció de la xarxa: ``"eps"`` (soroll), ``"v"``
+            (velocitat ``sqrt(ab)*eps - sqrt(1-ab)*x0``, sense divisió a ``t=T-1``) o ``"x0"``
+            (imatge neta directa en ``[-1, 1]``).
         val_sampler: esquema de mostreig en validació (``"ddim"`` o ``"ddpm"``).
         test_sampler: esquema de mostreig en test (``"ddim"`` o ``"ddpm"``).
         ddim_steps: nombre de passos accelerats quan s'usa ``DDIM`` (ex. ``50``).
@@ -107,6 +111,7 @@ class DiffusionExperiment(pl.LightningModule):
         beta_schedule: str = "cosine",
         beta_start: float = 1e-4,
         beta_end: float = 2e-2,
+        prediction_type: str = "eps",
         val_sampler: str = "ddim",
         test_sampler: str = "ddim",
         ddim_steps: int = 50,
@@ -120,6 +125,8 @@ class DiffusionExperiment(pl.LightningModule):
         scheduler: Callable[[Optimizer], Any] | None = None,
     ) -> None:
         super().__init__()
+        if prediction_type not in ("eps", "v", "x0"):
+            raise ValueError(f"prediction_type ha de ser 'eps', 'v' o 'x0', no {prediction_type!r}")
         if val_sampler not in ("ddpm", "ddim"):
             raise ValueError(f"val_sampler ha de ser 'ddpm' o 'ddim', no {val_sampler!r}")
         if test_sampler not in ("ddpm", "ddim"):
@@ -134,6 +141,10 @@ class DiffusionExperiment(pl.LightningModule):
         self.optimizer_factory = optimizer
         self.scheduler_factory = scheduler
         self.timesteps = int(timesteps)
+        self.beta_schedule = beta_schedule
+        self.beta_start = float(beta_start)
+        self.beta_end = float(beta_end)
+        self.prediction_type = prediction_type
         self.val_sampler = val_sampler
         self.test_sampler = test_sampler
         self.ddim_steps = int(ddim_steps)
@@ -146,24 +157,8 @@ class DiffusionExperiment(pl.LightningModule):
 
         # Precalculem totes les constants de difusió en float64 i les registrem com a buffers float32
         # perquè viatgin automàticament al dispositiu (CPU/GPU) amb el model.
-        betas = make_beta_schedule(beta_schedule, self.timesteps, beta_start, beta_end)
-        alphas = 1.0 - betas
-        alphas_cumprod = torch.cumprod(alphas, dim=0)
-        alphas_cumprod_prev = F.pad(alphas_cumprod[:-1], (1, 0), value=1.0)
-
-        posterior_variance = betas * (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod)
-        posterior_log_variance_clipped = torch.log(posterior_variance.clamp(min=1e-20))
-        posterior_mean_coef1 = betas * torch.sqrt(alphas_cumprod_prev) / (1.0 - alphas_cumprod)
-        posterior_mean_coef2 = (1.0 - alphas_cumprod_prev) * torch.sqrt(alphas) / (1.0 - alphas_cumprod)
-
-        self.register_buffer("betas", betas.float())
-        self.register_buffer("alphas_cumprod", alphas_cumprod.float())
-        self.register_buffer("alphas_cumprod_prev", alphas_cumprod_prev.float())
-        self.register_buffer("sqrt_alphas_cumprod", torch.sqrt(alphas_cumprod).float())
-        self.register_buffer("sqrt_one_minus_alphas_cumprod", torch.sqrt(1.0 - alphas_cumprod).float())
-        self.register_buffer("posterior_log_variance_clipped", posterior_log_variance_clipped.float())
-        self.register_buffer("posterior_mean_coef1", posterior_mean_coef1.float())
-        self.register_buffer("posterior_mean_coef2", posterior_mean_coef2.float())
+        for name, buf in self._build_schedule_buffers().items():
+            self.register_buffer(name, buf)
 
         if metrics is None:
             metrics = MetricCollection(
@@ -174,6 +169,43 @@ class DiffusionExperiment(pl.LightningModule):
             )
         self.validation_metrics = metrics.clone(postfix="/validation")
         self.test_metrics = metrics.clone(postfix="/test")
+
+    def _build_schedule_buffers(self) -> dict[str, Tensor]:
+        """Construeix els 8 buffers de difusió a partir de ``beta_schedule`` en ``float64`` -> ``float32``."""
+        betas = make_beta_schedule(self.beta_schedule, self.timesteps, self.beta_start, self.beta_end)
+        alphas = 1.0 - betas
+        alphas_cumprod = torch.cumprod(alphas, dim=0)
+        alphas_cumprod_prev = F.pad(alphas_cumprod[:-1], (1, 0), value=1.0)
+
+        posterior_variance = betas * (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod)
+        posterior_log_variance_clipped = torch.log(posterior_variance.clamp(min=1e-20))
+        posterior_mean_coef1 = betas * torch.sqrt(alphas_cumprod_prev) / (1.0 - alphas_cumprod)
+        posterior_mean_coef2 = (1.0 - alphas_cumprod_prev) * torch.sqrt(alphas) / (1.0 - alphas_cumprod)
+
+        return {
+            "betas": betas.float(),
+            "alphas_cumprod": alphas_cumprod.float(),
+            "alphas_cumprod_prev": alphas_cumprod_prev.float(),
+            "sqrt_alphas_cumprod": torch.sqrt(alphas_cumprod).float(),
+            "sqrt_one_minus_alphas_cumprod": torch.sqrt(1.0 - alphas_cumprod).float(),
+            "posterior_log_variance_clipped": posterior_log_variance_clipped.float(),
+            "posterior_mean_coef1": posterior_mean_coef1.float(),
+            "posterior_mean_coef2": posterior_mean_coef2.float(),
+        }
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Manté els buffers de ``beta_schedule`` configurats a ``__init__`` en carregar un checkpoint.
+
+        Sense aquest ganxo, ``load_state_dict`` sobreescriuria ``betas`` i ``alphas_cumprod``
+        amb els del checkpoint (p. ex. ``cosine``) i ignoraria silenciosament un override com
+        ``lightning.beta_schedule=linear`` durant ``src.test``.
+        """
+        state_dict = checkpoint.get("state_dict")
+        if not isinstance(state_dict, dict):
+            return
+        for key, buf in self._build_schedule_buffers().items():
+            if key in state_dict:
+                state_dict[key] = buf.to(device=state_dict[key].device, dtype=state_dict[key].dtype)
 
     @staticmethod
     def scale_to_diffusion(x: Tensor) -> Tensor:
@@ -201,7 +233,7 @@ class DiffusionExperiment(pl.LightningModule):
         sqrt_one_minus_ab = _extract(self.sqrt_one_minus_alphas_cumprod, t, x_start.shape)
         return sqrt_ab * x_start + sqrt_one_minus_ab * noise
 
-    def predict_eps(self, x_t: Tensor, cond: Tensor, t: Tensor) -> Tensor:
+    def predict_raw(self, x_t: Tensor, cond: Tensor, t: Tensor) -> Tensor:
         """Concatena ``[x_t, cond]`` pel canal i crida la UNet amb *padding* segur si cal."""
         h, w = x_t.shape[-2:]
         pad_h = (self.unet_divisor - h % self.unet_divisor) % self.unet_divisor
@@ -210,9 +242,13 @@ class DiffusionExperiment(pl.LightningModule):
         net_in = torch.cat([x_t, cond], dim=1)
         if pad_h > 0 or pad_w > 0:
             net_in = F.pad(net_in, (0, pad_w, 0, pad_h), mode="reflect")
-            eps = self.net(net_in, t.float())
-            return eps[..., :h, :w].float()
+            out = self.net(net_in, t.float())
+            return out[..., :h, :w].float()
         return self.net(net_in, t.float()).float()
+
+    def predict_eps(self, x_t: Tensor, cond: Tensor, t: Tensor) -> Tensor:
+        """Alias retrocompatible de ``predict_raw`` (retorna ``eps_pred`` en mode ``eps``)."""
+        return self.predict_raw(x_t, cond, t)
 
     def predict_x0_from_eps(self, x_t: Tensor, t: Tensor, eps_pred: Tensor) -> Tensor:
         """Estima la imatge neta ``x_0`` a partir de ``x_t`` i el soroll predit ``eps_pred``."""
@@ -222,6 +258,32 @@ class DiffusionExperiment(pl.LightningModule):
         if self.clip_denoised:
             x0 = x0.clamp(-1.0, 1.0)
         return x0
+
+    def predict_x0_and_eps(self, x_t: Tensor, cond: Tensor, t: Tensor) -> tuple[Tensor, Tensor]:
+        """Obté ``(x0_pred, eps_pred)`` segons ``prediction_type`` (``eps``, ``v`` o ``x0``)."""
+        model_out = self.predict_raw(x_t, cond, t)
+        sqrt_ab = _extract(self.sqrt_alphas_cumprod, t, x_t.shape)
+        sqrt_one_minus_ab = _extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
+
+        if self.prediction_type == "eps":
+            eps_pred = model_out
+            x0_pred = (x_t - sqrt_one_minus_ab * eps_pred) / sqrt_ab.clamp(min=1e-8)
+            if self.clip_denoised:
+                x0_pred = x0_pred.clamp(-1.0, 1.0)
+            return x0_pred, eps_pred
+
+        if self.prediction_type == "v":
+            # Salimans & Ho (ICLR 2022): combinació lineal pura, sense divisió per sqrt(alpha_bar_t).
+            x0_pred = sqrt_ab * x_t - sqrt_one_minus_ab * model_out
+            eps_pred = sqrt_ab * model_out + sqrt_one_minus_ab * x_t
+            if self.clip_denoised:
+                x0_pred = x0_pred.clamp(-1.0, 1.0)
+            return x0_pred, eps_pred
+
+        # prediction_type == "x0": predicció directa de la imatge neta en [-1, 1].
+        x0_pred = model_out.clamp(-1.0, 1.0) if self.clip_denoised else model_out
+        eps_pred = (x_t - sqrt_ab * x0_pred) / sqrt_one_minus_ab.clamp(min=1e-8)
+        return x0_pred, eps_pred
 
     @torch.no_grad()
     def sample_ddpm(
@@ -241,8 +303,7 @@ class DiffusionExperiment(pl.LightningModule):
 
         for step in range(self.timesteps - 1, -1, -1):
             t = torch.full((b,), step, device=cond.device, dtype=torch.long)
-            eps_pred = self.predict_eps(x, cond, t)
-            x0_pred = self.predict_x0_from_eps(x, t, eps_pred)
+            x0_pred, _ = self.predict_x0_and_eps(x, cond, t)
 
             # Mitjana posterior q(x_{t-1} | x_t, x_0_pred) (Eq. 7 de DDPM).
             coef1 = _extract(self.posterior_mean_coef1, t, x.shape)
@@ -291,8 +352,7 @@ class DiffusionExperiment(pl.LightningModule):
             t_prev = time_seq[idx + 1] if idx + 1 < len(time_seq) else -1
             t_tensor = torch.full((b,), t_cur, device=cond.device, dtype=torch.long)
 
-            eps_pred = self.predict_eps(x, cond, t_tensor)
-            x0_pred = self.predict_x0_from_eps(x, t_tensor, eps_pred)
+            x0_pred, eps_pred = self.predict_x0_and_eps(x, cond, t_tensor)
 
             if t_prev < 0:
                 x = x0_pred
@@ -301,17 +361,15 @@ class DiffusionExperiment(pl.LightningModule):
             alpha_bar_t = self.alphas_cumprod[t_cur]
             alpha_bar_prev = self.alphas_cumprod[t_prev]
 
-            # Recalculem eps coherent amb el x0_pred (important si clip_denoised=True).
-            eps_eff = (x - torch.sqrt(alpha_bar_t) * x0_pred) / torch.sqrt(1.0 - alpha_bar_t).clamp(min=1e-8)
-
-            # Equació (12) de DDIM: direcció determinista + terme estocàstic controlat per eta.
+            # Equació (12) de DDIM: direcció determinista amb eps_pred directe (sense recalcular
+            # eps_eff a partir d'un x0_pred retallat, que injectava soroll a passos alts) + terme estocàstic.
             sigma_sq = (
                 (eta_val**2)
                 * ((1.0 - alpha_bar_prev) / (1.0 - alpha_bar_t).clamp(min=1e-8))
                 * (1.0 - alpha_bar_t / alpha_bar_prev.clamp(min=1e-8))
             ).clamp(min=0.0)
             sigma = torch.sqrt(sigma_sq)
-            dir_xt = torch.sqrt((1.0 - alpha_bar_prev - sigma_sq).clamp(min=0.0)) * eps_eff
+            dir_xt = torch.sqrt((1.0 - alpha_bar_prev - sigma_sq).clamp(min=0.0)) * eps_pred
 
             x = torch.sqrt(alpha_bar_prev) * x0_pred + dir_xt
             if eta_val > 0.0:
@@ -379,8 +437,8 @@ class DiffusionExperiment(pl.LightningModule):
         return output
 
     def forward(self, x_t: Tensor, cond: Tensor, t: Tensor) -> Tensor:
-        """Passada endavant del denoiser: prediu el soroll ``eps`` donats ``(x_t, cond, t)``."""
-        return self.predict_eps(x_t, cond, t)
+        """Passada endavant del denoiser: prediu ``eps``, ``v`` o ``x0`` donats ``(x_t, cond, t)``."""
+        return self.predict_raw(x_t, cond, t)
 
     def _compute_noise_loss(
         self,
@@ -388,7 +446,7 @@ class DiffusionExperiment(pl.LightningModule):
         low: Tensor,
         generator: torch.Generator | None = None,
     ) -> Tensor:
-        """Calcula la pèrdua de predicció de soroll ``loss(eps_pred, eps)`` en un pas aleatori ``t``."""
+        """Calcula la pèrdua d'entrenament de difusió (``eps``, ``v`` o ``x0``) en un pas aleatori ``t``."""
         b = high.size(0)
         x_0 = self.scale_to_diffusion(high.float())
         cond = self.prepare_condition(low.float(), high.shape[-2:])
@@ -396,10 +454,19 @@ class DiffusionExperiment(pl.LightningModule):
         t = torch.randint(0, self.timesteps, (b,), device=high.device, dtype=torch.long, generator=generator)
         noise = _randn_like_seeded(x_0, generator)
         x_t = self.q_sample(x_0, t, noise)
-        # Aproximem el camp vectorial (score) amb la UNet: -eps_pred / sqrt(1 - alpha_bar_t) ~ grad log p_t.
-        # La UNet no memoritza la fórmula exacta de Tweedie sobre train, sinó que generalitza via Conv3x3.
-        eps_pred = self.predict_eps(x_t, cond, t)
-        return self.loss(eps_pred.float(), noise.float())
+
+        if self.prediction_type == "eps":
+            target = noise
+        elif self.prediction_type == "v":
+            sqrt_ab = _extract(self.sqrt_alphas_cumprod, t, x_0.shape)
+            sqrt_one_minus_ab = _extract(self.sqrt_one_minus_alphas_cumprod, t, x_0.shape)
+            target = sqrt_ab * noise - sqrt_one_minus_ab * x_0
+        else:  # "x0"
+            target = x_0
+
+        # Aproximem el camp objectiu amb la UNet condicional [x_t, cond] -> pred.
+        pred = self.predict_raw(x_t, cond, t)
+        return self.loss(pred.float(), target.float())
 
     def training_step(self, batch: tuple[Tensor, Tensor], batch_idx: int) -> Tensor:
         """Pas d'entrenament DDPM: afegeix soroll a ``x_0`` en ``t`` aleatori i entrena a predir-lo."""

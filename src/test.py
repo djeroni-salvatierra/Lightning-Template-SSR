@@ -25,7 +25,12 @@ from src.callbacks.images import ImageSaver
 from src.data.cave_dataset import load_srf
 
 
-def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[str, float]]:
+def test(
+    cfg: DictConfig,
+    run_dir: Path,
+    checkpoint: str = "best",
+    orig_cfg: DictConfig | None = None,
+) -> list[dict[str, float]]:
     """
     Avalua en el conjunt de test els pesos ``checkpoint`` de ``run_dir`` i en guarda les imatges.
     Avalua el checkpoint "best.ckpt" per defecte
@@ -49,27 +54,48 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
         if cfg.get("lightning")
         else Experiment(**common_kwargs)
     )
+
+    # Informem del sampler i del schedule actius en models de difusió, i separem carpetes/JSONs
+    # quan es fa un override (ex. provar beta_schedule=linear o ddpm sense sobreescriure test_images/).
+    eval_tag: str | None = None
+    sampler_tag: str | None = None
+    images_dir = run_dir / "test_images"
+    if hasattr(experiment, "test_sampler"):
+        if experiment.test_sampler == "ddim":
+            sampler_tag = f"ddim{experiment.ddim_steps}"
+            sampler_desc = f"DDIM ({experiment.ddim_steps} passos, eta={experiment.ddim_eta})"
+        else:
+            sampler_tag = experiment.test_sampler
+            sampler_desc = f"DDPM ({experiment.timesteps} passos)"
+
+        orig_light = orig_cfg.get("lightning") if orig_cfg is not None else None
+        orig_sched = orig_light.get("beta_schedule") if orig_light is not None else None
+        orig_sampler = orig_light.get("test_sampler") if orig_light is not None else None
+        sched_overridden = orig_sched is not None and experiment.beta_schedule != orig_sched
+        sampler_overridden = orig_sampler is not None and experiment.test_sampler != orig_sampler
+
+        eval_tag = f"{sampler_tag}_{experiment.beta_schedule}" if sched_overridden else sampler_tag
+        if sched_overridden or sampler_overridden:
+            images_dir = run_dir / f"test_images_{eval_tag}"
+
+        sqrt_ab_last = float(experiment.sqrt_alphas_cumprod[-1].item())
+        print(
+            f"Difusió activa: sampler={sampler_desc}, beta_schedule={experiment.beta_schedule} "
+            f"(sqrt_alpha_bar[T-1]={sqrt_ab_last:.6f}), prediction_type={experiment.prediction_type}"
+        )
+
     trainer = instantiate(
         cfg.trainer,
         logger=False,
         enable_checkpointing=False,
-        callbacks=[ImageSaver(run_dir / "test_images", srf=srf)],
+        callbacks=[ImageSaver(images_dir, srf=srf)],
     )
-    # Informem del sampler actiu en models de difusió per evitar dubtes entre DDIM i DDPM.
-    sampler_tag: str | None = None
-    if hasattr(experiment, "test_sampler"):
-        if experiment.test_sampler == "ddim":
-            sampler_tag = f"ddim{experiment.ddim_steps}"
-            print(f"Sampler de test actiu: DDIM ({experiment.ddim_steps} passos, eta={experiment.ddim_eta})")
-        else:
-            sampler_tag = experiment.test_sampler
-            print(f"Sampler de test actiu: DDPM ({experiment.timesteps} passos)")
 
     ckpt_path = run_dir / "checkpoints" / f"{checkpoint}.ckpt"
     results = trainer.test(experiment, datamodule=datamodule, ckpt_path=str(ckpt_path))
 
-    # Desem les mètriques a disc diferenciant per checkpoint (i per sampler en difusió) per no sobreescriure-les.
-    suffix = f"{checkpoint}_{sampler_tag}" if sampler_tag else checkpoint
+    # Desem les mètriques a disc diferenciant per checkpoint (i per sampler/schedule en difusió).
+    suffix = f"{checkpoint}_{eval_tag}" if eval_tag else checkpoint
     metrics_path = run_dir / f"test_metrics_{suffix}.json"
     payload: dict[str, object] = {
         "checkpoint": checkpoint,
@@ -78,7 +104,10 @@ def test(cfg: DictConfig, run_dir: Path, checkpoint: str = "best") -> list[dict[
     }
     if sampler_tag is not None:
         payload["sampler"] = sampler_tag
+        payload["beta_schedule"] = experiment.beta_schedule
+        payload["prediction_type"] = experiment.prediction_type
     metrics_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Imatges de test guardades a {images_dir}")
     print(f"Mètriques de test guardades a {metrics_path}")
     return results
 
@@ -97,6 +126,7 @@ def main() -> None:
 
     load_dotenv()  # la configuració guardada fa referència a DATA_DIR
 
+    orig_cfg = OmegaConf.load(args.run_dir / ".hydra" / "config.yaml")
     cfg = OmegaConf.load(args.run_dir / ".hydra" / "config.yaml")
     if args.overrides:
         # Mode struct: impedeix que una clau mal escrita (ex. `test_sampler=ddpm` sense
@@ -104,7 +134,7 @@ def main() -> None:
         OmegaConf.set_struct(cfg, True)
         cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(args.overrides))
         OmegaConf.set_struct(cfg, False)
-    test(cfg, args.run_dir, args.checkpoint)
+    test(cfg, args.run_dir, args.checkpoint, orig_cfg=orig_cfg)
 
 
 if __name__ == "__main__":

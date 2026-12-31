@@ -18,6 +18,7 @@ lightning:
   _target_: src.diffusion.DiffusionExperiment
   timesteps: 1000
   beta_schedule: cosine
+  prediction_type: eps    # "eps" (soroll), "v" (velocitat, Solució A) o "x0" (imatge neta, Solució B)
   val_sampler: ddim       # DDIM en validació per velocitat (canviable a ddpm per terminal)
   test_sampler: ddim      # en test es pot triar lightning.test_sampler=ddpm o ddim
   ddim_steps: 50
