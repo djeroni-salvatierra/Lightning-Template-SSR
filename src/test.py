@@ -16,6 +16,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import torch
 from dotenv import load_dotenv
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
@@ -35,6 +36,10 @@ def test(
     Avalua en el conjunt de test els pesos ``checkpoint`` de ``run_dir`` i en guarda les imatges.
     Avalua el checkpoint "best.ckpt" per defecte
     """
+    # Activa Tensor Cores (TF32) si hi ha GPU CUDA (accelera inferència i evita l'avís de Lightning).
+    if torch.cuda.is_available():
+        torch.set_float32_matmul_precision("high")
+
     datamodule = instantiate(cfg.dataset.datamodule)
     metrics = instantiate(cfg.metrics) if cfg.get("metrics") else None
     srf = load_srf(cfg.dataset.srf_path) if cfg.dataset.get("srf_path") else None

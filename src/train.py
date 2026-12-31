@@ -13,6 +13,7 @@ from pathlib import Path
 
 import hydra
 import lightning.pytorch as pl
+import torch
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from hydra.utils import instantiate
@@ -29,6 +30,11 @@ from src.data.cave_dataset import load_srf
 
 def train(cfg: DictConfig, run_dir: str | Path) -> pl.Trainer:
     """Entrena el model descrit a ``cfg`` i ho guarda tot dins ``run_dir``."""
+
+    # Activa Tensor Cores (TF32) i selecció òptima de convolucions cuDNN si hi ha GPU CUDA (segur en CPU).
+    if torch.cuda.is_available():
+        torch.set_float32_matmul_precision("high")
+        torch.backends.cudnn.benchmark = True
 
     # Fixa la seed dels generadors de nombres aleatoris de Python, NumPy i PyTorch perquè els resultats siguin reproduïbles
     # workers=True inicialitza la seed de cada subprocés (worker)
