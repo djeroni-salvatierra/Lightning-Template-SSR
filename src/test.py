@@ -61,6 +61,12 @@ def test(
     sampler_tag: str | None = None
     images_dir = run_dir / "test_images"
     if hasattr(experiment, "test_sampler"):
+        # Regla d'etiquetatge (eval_tag):
+        #   1) sampler_tag: "ddim<ddim_steps>" (ex. "ddim50") o "ddpm".
+        #   2) Si es canvia beta_schedule respecte a .hydra/config.yaml, s'hi afegeix "_<schedule>"
+        #      (ex. "ddim50_linear" o "ddpm_linear").
+        #   3) Si hi ha algun override de sampler o schedule, les imatges van a "test_images_<eval_tag>/";
+        #      si no, a "test_images/". Les mètriques sempre van a "test_metrics_<checkpoint>_<eval_tag>.json".
         if experiment.test_sampler == "ddim":
             sampler_tag = f"ddim{experiment.ddim_steps}"
             sampler_desc = f"DDIM ({experiment.ddim_steps} passos, eta={experiment.ddim_eta})"
