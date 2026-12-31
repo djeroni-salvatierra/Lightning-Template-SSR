@@ -13,8 +13,8 @@ datamodule:
   task: ssr            # "ssr" (entrada RGB HR) o "lssr" (entrada RGB LR reduïda x sampling)
   patch_size: 128      # pegats aleatoris 128x128 en entrenament
   val_patch_size: null # null => avalua les escenes senceres (512x512) en validació
-  patches_per_scene: 32  # 20 escenes x 32 pegats = 640 mostres/època (80 passos amb batch=8)
+  patches_per_scene: 32  # 20 escenes d'entrenament x 32 pegats = 640 mostres/època (80 passos amb batch=8)
   augment: true        # flips H/V + rotacions 90 graus aplicats conjuntament a entrada i GT
-  batch_size: 8
+  batch_size: 8        # nombre de mostres per batch
   num_workers: 4
   use_cache: true      # guarda cada split simulat a complete_ms_data/cache/ per arrencar ràpid

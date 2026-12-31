@@ -48,13 +48,27 @@ sum(p.numel() for p in net.parameters() if p.requires_grad)
 
 ---
 
-## 2. Fórmules base per calcular pesos a mà
+## 2. Com es calculen a mà? (explicació intuïtiva i fórmules)
 
-Per a les capes més habituals del projecte (amb `bias=True`, el valor per defecte de PyTorch):
-- **`Conv2d(C_in, C_out, k)`** o **`ConvTranspose2d(C_in, C_out, k)`**:
-  $$\text{pesos} = (C_{\text{in}} \cdot C_{\text{out}} \cdot k^2) + C_{\text{out}}$$
-- **`Linear(D_in, D_out)`**:
+Un **paràmetre** és simplement un número que la xarxa pot ajustar mentre entrena (com una rodeta de volum).
+
+### `nn.Linear(D_in, D_out)` — Tots connectats amb tots
+Imagina que tens `D_in` entrades i `D_out` neurones de sortida:
+- Cada neurona de sortida rep un cable de **totes** les `D_in` entrades (`D_in` pesos) + **`1` pes extra** per al seu nivell base (*bias*).
+- Si tens `D_out` neurones:
   $$\text{pesos} = (D_{\text{in}} \cdot D_{\text{out}}) + D_{\text{out}}$$
+- *Exemple*: `Linear(3, 2)` $\rightarrow$ $3 \cdot 2 + 2 = 8$ pesos.
+
+### `nn.Conv2d(C_in, C_out, k)` — Una lupa que es passeja
+En lloc de connectar tots els píxels, fa servir una **lupa quadrada de mida `k × k`** (ex. `3 × 3 = 9` caselles) que es passeja per tota la imatge:
+- Com que la imatge té `C_in` canals (ex. `3` per a R, G, B), cada filtre ha de mirar les `C_in` capes alhora: un paquet de $C_{\text{in}} \cdot k^2$ pesos + `1` *bias*.
+- Si volem `C_out` filtres diferents (ex. `96` detectors de textures/colors):
+  $$\text{pesos} = (C_{\text{in}} \cdot C_{\text{out}} \cdot k^2) + C_{\text{out}}$$
+- *Exemple (`in_proj` d'`SSRNet`: `Conv2d(3, 96, k=3)`)*: $3 \cdot 96 \cdot 3^2 + 96 = 2.592 + 96 = 2.688$ pesos.
+- **Per què no depèn de la mida de la imatge?** Perquè és la mateixa lupa `k × k` passejant-se per més o menys posicions (`128×128` i `512×512` tenen exactament els mateixos pesos). *(Si `k=1`, és una `Linear` aplicada píxel a píxel.)*
+
+### Altres capes del projecte
+- **`ConvTranspose2d(C_in, C_out, k)`**: mateixa fórmula que `Conv2d`, $(C_{\text{in}} \cdot C_{\text{out}} \cdot k^2) + C_{\text{out}}$.
 - **`GroupNorm(groups, C)`**: $2 \cdot C$ (un paràmetre d'escala $\gamma$ i un de desplaçament $\beta$ per canal).
 - **`ReLU` / `GELU` / `Swish` / `Sigmoid` / `Upsample` / `F.interpolate` / `AdaptiveAvgPool2d`**: **`0`** paràmetres.
 

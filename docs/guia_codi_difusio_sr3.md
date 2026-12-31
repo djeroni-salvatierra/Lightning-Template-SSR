@@ -2,7 +2,7 @@
 
 Manual complet d'arquitectura, fonaments matemàtics i funcionament del sistema de **difusió condicional (DDPM i DDIM)** implementat sobre `Lightning-Template` amb la **UNet d'SR3 (Janspiry)**.
 
-*(Obre aquest fitxer i prem **`Ctrl+Shift+V`** per veure els diagrames Mermaid renderitzats. Per a la guia d'`SSRNet`, vegeu [`guia_codi_ssrnet.md`](./guia_codi_ssrnet.md).)*
+*(Obre aquest fitxer i prem **`Ctrl+Shift+V`** per veure els diagrames Mermaid renderitzats. Per a la guia d'`SSRNet`, vegeu [`guia_codi_ssrnet.md`](./guia_codi_ssrnet.md). Per a la intuïció matemàtica de Tweedie, *score*, SDE vs ODE/DDIM i la mida de CAVE, vegeu [`notes_intuicio_difusio.md`](./notes_intuicio_difusio.md).)*
 
 ---
 
@@ -147,7 +147,7 @@ flowchart TD
 ### Paper de cada bloc intern
 - **`PositionalEncoding`**: transforma el pas temporal `t` en un vector sinusoïdal de dimensió `inner_channel` (mateixa idea que els Transformers) perquè la xarxa sàpiga si està netejant soroll molt fort ($t \approx 999$) o detalls molt fins ($t \approx 10$).
 - **`FeatureWiseAffine`**: projecta l'embedding temporal i el suma (o aplica escala/desplaçament FiLM) dins de cada `ResnetBlock`, entre `block1` i `block2`.
-- **`Block` i `ResnetBlock`**: cada bloc fa `GroupNorm -> Swish -> Dropout -> Conv3x3`. `GroupNorm` funciona bé fins i tot amb `batch_size` petit (`4`), a diferència de `BatchNorm`.
+- **`Block` i `ResnetBlock`**: cada bloc fa `GroupNorm -> Swish -> Dropout -> Conv3x3`. `GroupNorm(groups, dim)` divideix els canals de **cada imatge per separat** en `groups` grups (ex. `32` canals en `16` grups de `2`) i normalitza cada grup a mitjana `0` i desviació `1` (+ escala/biaix entrenables `2 × dim`). A diferència de `BatchNorm`, no barreja imatges del batch i funciona igual de bé amb `batch_size = 4` o `1`.
 - **`SelfAttention`**: atenció espacial 2D (`Q, K, V` amb `Conv1x1` + `softmax` sobre totes les posicions espacials), activada només a la resolució més baixa (`attn_res=[16]` i al bloc central `mid`) per capturar context global sense disparar el consum de VRAM.
 - **`Downsample` / `Upsample`**: `Conv3x3(stride=2)` a l'encoder i `Upsample(nearest, x2) + Conv3x3` al decoder.
 

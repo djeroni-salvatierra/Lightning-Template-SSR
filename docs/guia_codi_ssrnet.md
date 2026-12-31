@@ -134,7 +134,11 @@ flowchart LR
 3. **`ChannelAttention` (*Squeeze-and-Excitation*)**:
    - `AdaptiveAvgPool2d(1)` resumeix cada un dels `96` canals en un escalar mitjà global (`(B, 96, 1, 1)`).
    - Un petit MLP `1×1` (`96 -> hidden=12 -> GELU -> 96 -> Sigmoid`) aprèn **factors d'importància entre `0` i `1`** per ponderar quins canals interns convé potenciar o atenuar segons el tipus d'escena.
-4. **Camp receptiu i recompte de pesos**:
+4. **Per què encadenar `8` blocs amb `ChannelAttention` dins `self.body`?**
+   - **Refinament progressiu**: cada bloc aprèn una petita correcció (`x + CA(res)`) mentre el camp receptiu s'eixampla de `5×5` fins a **`37×37` píxels**.
+   - **Selecció de canals a cada nivell**: els primers blocs extrauen vores/colors simples i els últims combinen textures i materials. Posar `CA` a cada bloc permet apagar canals irrellevants i potenciar els útils abans de passar al bloc següent (només `+19.296` pesos en els 8 blocs, un `1,4%` del total).
+   - **Gradients sans (`1 + f'(x)`)**: en encadenar blocs ($y_2 = y_1 + f_2(y_1)$), les derivades es multipliquen: $(1+f_2')(1+f_1') = 1 + f_1' + f_2' + f_2'f_1'$. Com que $1 \times 1 \times \dots \times 1 = 1$, el terme directe val sempre **`1`** (no `2` ni `8`) i actua com a autopista perquè la senyal d'error arribi viva des del bloc 8 fins al bloc 1 sense esvair-se ni explotar, sense cap `ReLU` final que la talli a `0`.
+5. **Camp receptiu i recompte de pesos**:
    - Amb `in_proj` (`3×3`), `8` blocs $\times$ `2` convolucions (`3×3`) i `out_proj` (`3×3`), el camp receptiu espacial local és de radi `1 + 16 + 1 = 18` píxels $\Rightarrow$ **`37 × 37` píxels**.
    - Nombre total de paràmetres (amb `features=96, blocks=8, use_ca=true`): **`1.377.563`** pesos (`5,25 MB` en `float32`; independent de `sampling` perquè la interpolació bicúbica no té paràmetres). Vegeu [`calcul_parametres.md`](./calcul_parametres.md).
 
@@ -150,13 +154,24 @@ $$\mathcal{L} = w_{\text{charb}}\,\mathcal{L}_{\text{Charbonnier}} + w_{\text{sa
 - **Consistència física RGB (`w_srf = 0.1`)**: comprova que $\|\text{SRF}\cdot\hat{Y} - \text{SRF}\cdot Y\|_1$ sigui petita: si tornem a projectar el cub de 31 bandes predit amb la càmera Nikon D700, ha de donar el mateix color RGB que l'entrada real.
 
 ### Mètriques d'avaluació (`build_ssr_metrics`)
-- **`MeanBandPSNR`** (dB, $\uparrow$): calcula el PSNR de cada una de les 31 bandes per separat i n'fa la mitjana (més fidel espectralment que un PSNR global barrejat).
-- **`MeanBandSSIM`** (`[0, 1]`, $\uparrow$): aplana `(B, C, H, W)` a `(B*C, 1, H, W)` per calcular la similitud estructural 2D banda a banda.
-- **`SpectralAngleMapper` (`SAM`)** (graus, $\downarrow$): angle espectral mitjà per imatge en `float64` (`0°` = forma espectral idèntica).
-- **`ERGAS`** ($\downarrow$, `0` = perfecte): error relatiu global en percentatge normalitzat per la intensitat mitjana de cada banda i pel factor espacial `ratio`:
-  $$\text{ERGAS} = \frac{100}{r}\sqrt{\frac{1}{C}\sum_{c=1}^C\left(\frac{\text{RMSE}_c}{\mu_c}\right)^2}$$
+Sigui $Y \in [0, 1]^{C \times H \times W}$ el cub real i $\hat{Y} \in [0, 1]^{C \times H \times W}$ la predicció (amb $C = 31$ bandes i $N = H \cdot W$ píxels per banda):
+
+- **`MeanBandPSNR`** (dB, $\uparrow$): calcula el PSNR de cada banda $c$ per separat (`data_range` $L = 1.0$, $\varepsilon = 10^{-10}$) i en fa la mitjana:
+  $$\text{MSE}_c = \frac{1}{H W}\sum_{h=1}^{H}\sum_{w=1}^{W}(\hat{Y}_{c,h,w} - Y_{c,h,w})^2$$
+  $$\text{mPSNR} = \frac{1}{C}\sum_{c=1}^{C} 10 \log_{10}\!\left(\frac{L^2}{\text{MSE}_c + \varepsilon}\right)$$
+
+- **`MeanBandSSIM`** (`[0, 1]`, $\uparrow$): aplana `(B, C, H, W)` a `(B*C, 1, H, W)` i calcula l'SSIM 2D banda a banda (finestra gaussiana local amb mitjanes $\mu$, variàncies $\sigma^2$, covariància $\sigma_{\hat{y}y}$ i constants d'estabilitat $c_1, c_2$):
+  $$\text{SSIM}_c(\hat{Y}_c, Y_c) = \frac{(2\mu_{\hat{y}}\mu_y + c_1)(2\sigma_{\hat{y}y} + c_2)}{(\mu_{\hat{y}}^2 + \mu_y^2 + c_1)(\sigma_{\hat{y}}^2 + \sigma_y^2 + c_2)}, \qquad \text{mSSIM} = \frac{1}{C}\sum_{c=1}^{C}\text{SSIM}_c$$
+
+- **`SpectralAngleMapper` (`SAM`)** (graus, $\downarrow$, `0°` = forma espectral idèntica): tracta cada píxel $i$ com un vector en $\mathbb{R}^{31}$ i calcula l'angle mitjà en `float64` ($\varepsilon = 10^{-12}$):
+  $$\text{SAM} = \frac{1}{H W}\sum_{i=1}^{H W} \frac{180}{\pi}\arccos\!\left(\frac{\hat{\mathbf{y}}_i \cdot \mathbf{y}_i}{\|\hat{\mathbf{y}}_i\|_2\,\|\mathbf{y}_i\|_2 + \varepsilon}\right)$$
+
+- **`ERGAS`** ($\downarrow$, `0` = perfecte): error relatiu global en percentatge normalitzat per la intensitat mitjana $\mu_c$ de cada banda i pel factor d'escala espacial $r$ (`ratio`, amb $\varepsilon = 10^{-8}$):
+  $$\text{ERGAS} = \frac{100}{r}\sqrt{\frac{1}{C}\sum_{c=1}^{C}\frac{\text{MSE}_c}{\mu_c^2 + \varepsilon}}$$
   *(Molt sensible a bandes fosques o amb error extrem; comentada en detall a [`src/metrics/ssr.py`](../src/metrics/ssr.py#L95-L141)).*
-- **`MRAE`** ($\downarrow$, mètrica oficial NTIRE SSR): mitjana de l'error relatiu absolut $|\hat{Y} - Y| / (|Y| + 10^{-3})$.
+
+- **`MRAE`** ($\downarrow$, mètrica oficial NTIRE SSR): mitjana de l'error relatiu absolut sobre totes les bandes i píxels ($\varepsilon = 10^{-3}$):
+  $$\text{MRAE} = \frac{1}{C H W}\sum_{c=1}^{C}\sum_{h=1}^{H}\sum_{w=1}^{W} \frac{|\hat{Y}_{c,h,w} - Y_{c,h,w}|}{|Y_{c,h,w}| + \varepsilon}$$
 
 ---
 

@@ -87,7 +87,16 @@ class SSRNet(nn.Module):
         self.spectral_skip = nn.Conv2d(in_channels, out_channels, kernel_size=1)
         # Expandeix l'entrada RGB (3 canals) a un espai latent ric de `features` canals (96).
         self.in_proj = nn.Conv2d(in_channels, features, kernel_size, padding=padding)
-        # Cadena de blocs residuals amb atenció de canals per modelar correlació espacial-espectral.
+        # Cadena de blocs residuals amb Channel Attention:
+        #   1) En apilar `blocks=8`, el camp receptiu creix fins a 37x37 px i cada bloc només
+        #      aprèn un refinament incremental petit sobre l'anterior.
+        #   2) Tenir CA a CADA bloc filtra i repondera els 96 canals a cada nivell d'abstracció
+        #      (vores bàsiques als primers blocs -> materials complexos als darrers) amb només ~1,4%
+        #      més de pesos, evitant arrossegar soroll cap endavant.
+        #   3) La connexió `x + res` (sense ReLU final) dóna derivada `1 + f'(x)`: en encadenar
+        #      blocs (y_2 = y_1 + f_2(y_1)), les derivades es multipliquen ((1+f_2')*(1+f_1') = 1 + ...),
+        #      així que el terme directe sempre és `1` (mai `2` ni `8`) i el gradient viatja sense
+        #      esvair-se ni explotar des de l'últim bloc fins al primer (gradients sans).
         self.body = nn.Sequential(
             *[SpectralResBlock(features, kernel_size=kernel_size, use_ca=use_ca) for _ in range(blocks)]
         )

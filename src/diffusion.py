@@ -230,7 +230,12 @@ class DiffusionExperiment(pl.LightningModule):
         out_channels: int,
         generator: torch.Generator | None = None,
     ) -> Tensor:
-        """Mostreig invers complet **DDPM** (``T`` passos, Ho et al., 2020) en ``[-1, 1]``."""
+        """Mostreig invers complet **DDPM** (``T`` passos, Ho et al., 2020) en ``[-1, 1]``.
+
+        Resol una equació diferencial estocàstica (**SDE**): el soroll fresc afegit a cada pas
+        ``t > 0`` compensa el pas mitjà. Si simplement s'esborrés aquest soroll sense adaptar
+        la fórmula (com fa DDIM/ODE), la trajectòria col·lapsaria cap a la mitjana borrosa.
+        """
         b, _, h, w = cond.shape
         x = torch.randn((b, out_channels, h, w), device=cond.device, dtype=torch.float32, generator=generator)
 
@@ -264,8 +269,10 @@ class DiffusionExperiment(pl.LightningModule):
     ) -> Tensor:
         """Mostreig invers accelerat **DDIM** (Song et al., 2021) en ``[-1, 1]``.
 
-        Quan ``eta=0.0`` el mostreig és completament determinista; amb ``eta=1.0`` i
-        ``steps=timesteps`` recupera la variància estocàstica de DDPM.
+        Quan ``eta=0.0`` resol una **Probability Flow ODE** determinista que preserva les
+        mateixes distribucions marginals ``p_t(x_t)`` que DDPM (sense caure al centre borrós)
+        i segueix trajectòries llises que permeten fer salts llargs (ex. 50 passos vs 1000).
+        Amb ``eta=1.0`` i ``steps=timesteps`` recupera la variància estocàstica de DDPM.
         """
         num_steps = self.ddim_steps if steps is None else int(steps)
         eta_val = self.ddim_eta if eta is None else float(eta)
@@ -389,6 +396,8 @@ class DiffusionExperiment(pl.LightningModule):
         t = torch.randint(0, self.timesteps, (b,), device=high.device, dtype=torch.long, generator=generator)
         noise = _randn_like_seeded(x_0, generator)
         x_t = self.q_sample(x_0, t, noise)
+        # Aproximem el camp vectorial (score) amb la UNet: -eps_pred / sqrt(1 - alpha_bar_t) ~ grad log p_t.
+        # La UNet no memoritza la fórmula exacta de Tweedie sobre train, sinó que generalitza via Conv3x3.
         eps_pred = self.predict_eps(x_t, cond, t)
         return self.loss(eps_pred.float(), noise.float())
 

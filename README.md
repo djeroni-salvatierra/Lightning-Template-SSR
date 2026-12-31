@@ -101,6 +101,7 @@ El pipeline original RGB 2K continua plenament operatiu:
 - [`docs/esbos_ssrnet.md`](./docs/esbos_ssrnet.md) — Esquemes visuals (Mermaid i ASCII) de `SSRNet`, `SpectralResBlock` i `ChannelAttention`.
 - [`docs/conclusions_baseline_ssr.md`](./docs/conclusions_baseline_ssr.md) — Anàlisi de resultats banda a banda (`400–700 nm`) i comparativa entre `SSRNet` (`SSRLoss`, `L1`, `MSE`, `LSSR ×2`) i `SR3 UNet`.
 - [`docs/guia_codi_difusio_sr3.md`](./docs/guia_codi_difusio_sr3.md) — Guia del model de difusió condicional (`DiffusionExperiment` + `SR3 UNet`, DDPM vs DDIM i benchmark de VRAM).
+- [`docs/notes_intuicio_difusio.md`](./docs/notes_intuicio_difusio.md) — Notes intuïtives i matemàtiques de difusió (Tweedie, *score*, SDE vs ODE/DDIM i mida de CAVE).
 - [`docs/calcul_parametres.md`](./docs/calcul_parametres.md) — Càlcul de paràmetres a mà i amb `src/count_params.py` per a tots els models (`SRNet`, `SSRNet` i `SR3 UNet`).
 - [`docs/guia_codi_srnet.md`](./docs/guia_codi_srnet.md), [`docs/flux_execucio_srnet.md`](./docs/flux_execucio_srnet.md), [`docs/dubtes_projecte_srnet.md`](./docs/dubtes_projecte_srnet.md) — Documentació del pipeline original RGB (`SRNet` + DIV2K).
 

@@ -22,9 +22,10 @@ lightning:
   test_sampler: ddim      # en test es pot triar lightning.test_sampler=ddpm o ddim
   ddim_steps: 50
   ddim_eta: 0.0
-  clip_denoised: true
+  clip_denoised: true     # retalla les x i e a [-1, 1] (valors típics de difusió)
   sample_seed: 42
-  unet_divisor: 16
+  unet_divisor: 16        # força que les dimensions del batch siguin múltiples de 16 (per evitar errors en l'esquema de difusió)
+                          # si no es així, afegeix un marge temporal i després el retalla a la sortida
 
 dataset:
   datamodule:
@@ -47,3 +48,4 @@ trainer:
   max_epochs: 200
   precision: 16-mixed
   check_val_every_n_epoch: 10  # el mostreig DDIM en 6 escenes 512x512 és lent; validem cada 10 èpoques
+                               # loss/validation s'actualitza cada X èpoques
